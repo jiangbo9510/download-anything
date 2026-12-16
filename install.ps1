@@ -147,7 +147,8 @@ from components import Components, TOOLS
 download.setup()
 components = Components()
 for name in TOOLS:
-    if components.local(name)['availability'] != 'available':
+    # The OS may take longer to start a newly installed binary the first time.
+    if components.local(name, timeout=60)['availability'] != 'available':
         raise SystemExit(name + ' failed its local version check.')
 '@
     Invoke-Checked $python @('-I', '-c', $check, $scripts)

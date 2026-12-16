@@ -45,7 +45,7 @@ def find_executable(name, *, path=None):
             return str(exe)
 
 
-def _probe(name):
+def _probe(name, timeout):
     path = find_executable(name)
     row = dict(name=name, purpose=TOOLS[name], path=None, availability="missing", version=None, source=None,
                latest=None, checked_at=None, status="unknown", reason="未安装或不在 PATH 中")
@@ -58,7 +58,7 @@ def _probe(name):
     arg = "-version" if name.startswith("ff") else "--version"
     try:
         result = subprocess.run([row["path"], arg], stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=5, check=True)
+                                capture_output=True, timeout=timeout, check=True)
     except (OSError, subprocess.SubprocessError):
         row.update(availability="unavailable", reason="版本命令执行失败或超时")
         return row
@@ -184,12 +184,12 @@ class Components:
         self._sources = {}
         self._jobs = {}
 
-    def local(self, name):
+    def local(self, name, *, timeout=5):
         """For site matching, do not start a network request."""
         if name not in TOOLS:
             raise ValueError("未知组件")
         if name not in self._local:
-            self._local[name] = _probe(name)
+            self._local[name] = _probe(name, timeout)
         return self._local[name].copy()
 
     def require(self, name, *, refresh=False):

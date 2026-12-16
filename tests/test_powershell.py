@@ -41,7 +41,10 @@ function Invoke-Stub($program) {
     } elseif ($args[2] -eq 'playwright') {
         if ($env:PLAYWRIGHT_BROWSERS_PATH -ne (Join-Path $dir 'renderer')) { throw 'renderer path' }
     } elseif ($args[1] -eq '-c') {
-        if ($args[2] -like '*components.local*' -and $env:FAIL_CHECK) { $global:LASTEXITCODE = 1 }
+        if ($args[2] -like '*components.local*') {
+            if ($args[2] -notlike '*components.local(name, timeout=60)*') { throw 'preflight timeout' }
+            if ($env:FAIL_CHECK) { $global:LASTEXITCODE = 1 }
+        }
     } else { throw "Unexpected arguments $args" }
 }
 """

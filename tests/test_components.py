@@ -76,12 +76,25 @@ class ComponentTests(unittest.TestCase):
             self.binary("ffprobe", "ffprobe version 7.1")
             (folder / "ffprobe.cmd").touch()
             os.environ["PATH"] = os.pathsep.join(["", ".", folder.name, f'"{folder}"'])
-            self.assertEqual(c._probe("ffprobe")["availability"], "missing")
+            self.assertEqual(self.checks.local("ffprobe")["availability"], "missing")
             self.run_command.assert_not_called()
             exe = folder / "ffprobe.exe"
             exe.touch()
-            self.assertEqual(c._probe("ffprobe")["version"], "7.1")
+            self.assertEqual(c.Components().local("ffprobe")["version"], "7.1")
             self.assertEqual(self.run_command.call_args.args[0], [str(exe), "-version"])
+
+    def test_slow_first_start_gets_extra_time_only_during_installation(self):
+        self.binary("ffmpeg", "ffmpeg version 7.1")
+
+        def slow_start(cmd, **kwargs):
+            if kwargs["timeout"] < 12:
+                raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+            return self.version(cmd, **kwargs)
+
+        self.run_command.side_effect = slow_start
+        self.assertEqual(self.checks.local("ffmpeg", timeout=60)["version"], "7.1")
+        self.assertEqual(c.Components().local("ffmpeg")["availability"], "unavailable")
+        self.assertEqual([call.kwargs["timeout"] for call in self.run_command.call_args_list], [60, 5])
 
     def test_local_only_reuse_unknown_version_and_missing(self):
         path = self.binary("yt-dlp", "2026.10.1")
