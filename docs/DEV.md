@@ -319,6 +319,14 @@ flowchart TD
 | P04 | CLI 报错、返回部分成功、处理未完成或输出不可解析 | 不宣称导入成功，不暴露原始异常、账号和凭据，不自动重传或触发浏览器登录检查 |
 | P05 | 从仓库首页切换到中文再返回，核对两种语言的安装、Cookie 风险、可选导入和新用户邀请 | 默认英文、前部互链有效，两版在登录态说明中以普通正文提示风险与个人责任，不使用警告框或加粗，授权提问不重复提示，邀请地址完全一致 |
 
+### GitHub 发布与安装验证（2026-12-16）
+
+发布后从 [GitHub 的 main 分支](https://github.com/jiangbo9510/download-anything/tree/main) 匿名下载两版 README 和两个安装脚本，并在独立目录克隆源码。公开文件与本地提交一致。以下结果覆盖安装器版本 [14a96f3](https://github.com/jiangbo9510/download-anything/commit/14a96f3abe315648beda0209d25d1dd47bfbabf5)。
+
+- I08 两版 README 的命令逐条一致。在 macOS ARM64 的临时用户目录执行了 2 种语言 × 2 种终端（Bash、PowerShell 7.6.6）× 5 种选择（Codex、Claude Code、Antigravity、Cursor、全部）的 20 次 GitHub 安装和 20 次本地安装，均验证通过。真实访问 raw 文件、Git 仓库或 ZIP，使用已下载的依赖和独立渲染器缓存。验证了所选入口、共享环境、文件内容和重复安装。运行 `--doctor` 确认 yt-dlp、gallery-dl、FFmpeg 和 ffprobe 均可启动。未启动四个客户端的用户界面。
+- I09 新装的 FFmpeg、ffprobe 首次启动分别实测 13.66 秒、11.92 秒，原 5 秒安装检查出现误报。将 PowerShell 安装预检单独放宽到 60 秒，日常检查仍为 5 秒。确认公开脚本缓存刷新后，Cursor 在新目录首次安装和重复安装均成功。使用已安装的 Python 环境在公开仓库副本运行 `-m unittest discover -s tests -q`，100 项通过。
+- 网络与范围。首次并发下载依赖超出测试程序的 300 秒等待时间，部分 GitHub 连接中断。重试后完成。修复发布后曾短暂读到旧版脚本，复测使用 README 原链接。Windows x64 和 Linux x64、ARM64 各解析到 21 个 Python 3.13 预编译依赖。本次没有在 Windows 或 Linux 系统中实际运行安装器，也未实测 Windows PowerShell 5.1。
+
 ### Windows 原生支持验证（2026-12-16）
 
 在 macOS 上将 PowerShell 7.6.6 加入本次测试的 PATH，执行 `.venv/bin/python -m unittest discover -s tests -q`，99 项通过。`sh -n install.sh` 和 Skill 元数据校验通过。
