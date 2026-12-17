@@ -79,7 +79,7 @@ try {
         $source = Join-Path $temp 'download-anything-main'
     }
     $scripts = Join-Path $source 'scripts'
-    $files = @('requirements.txt', 'agents/openai.yaml')
+    $files = @('docs/requirements.md', 'agents/openai.yaml')
     $files += @(Get-ChildItem -LiteralPath $scripts -Filter '*.py' -File | ForEach-Object { 'scripts/' + $_.Name })
     if ('scripts/download.py' -notin $files) { throw 'Missing installation file: scripts/download.py' }
     $files += 'SKILL.md'
@@ -88,12 +88,12 @@ try {
             throw "Missing installation file: $file"
         }
     }
-    $protected = @('.installed-by-download-anything', '.venv', ".venv/$bin", '.venv/renderer', 'scripts', 'agents')
+    $protected = @('.installed-by-download-anything', '.venv', ".venv/$bin", '.venv/renderer', 'scripts', 'agents', 'docs', 'requirements.txt')
     if ($windowsHost) { $protected += '.venv/Scripts/python.exe' }
     foreach ($path in ($protected + $files)) {
         $entry = Get-LocalEntry (Join-Path $skill $path)
         if ($entry -and (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            ($path -in $files -and $entry.LinkType -eq 'HardLink'))) {
+            (($path -in $files -or $path -eq 'requirements.txt') -and $entry.LinkType -eq 'HardLink'))) {
             throw "Refusing to follow an existing link at $path."
         }
     }
@@ -128,7 +128,7 @@ try {
         $null = [IO.Directory]::CreateDirectory($skill)
         [IO.File]::WriteAllText($marker, '')
     }
-    $requirements = Join-Path $source 'requirements.txt'
+    $requirements = Join-Path $source 'docs/requirements.md'
     $ffmpeg = Find-Application 'ffmpeg'
     $ffprobe = Find-Application 'ffprobe'
     if ($ffmpeg -and $ffprobe -and ([IO.Path]::GetDirectoryName($ffmpeg) -eq [IO.Path]::GetDirectoryName($ffprobe))) {
@@ -180,7 +180,8 @@ for name in TOOLS:
         Write-Output "Prepared download-anything runtime at $venv"
     } else {
         foreach ($file in $files) {
-            $destination = Join-Path $skill $file
+            $name = if ($file -eq 'docs/requirements.md') { 'requirements.txt' } else { $file }
+            $destination = Join-Path $skill $name
             $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
             [IO.File]::Copy((Join-Path $source $file), $destination, $true)
         }

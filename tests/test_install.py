@@ -65,7 +65,7 @@ fi""")
 
     def test_market_runtime_only_uses_the_installed_copy(self):
         self.skill.mkdir(parents=True)
-        for name in ("SKILL.md", "install.sh", "requirements.txt", "agents/openai.yaml",
+        for name in ("SKILL.md", "install.sh", "docs/requirements.md", "agents/openai.yaml",
                      "scripts/download.py", "scripts/messages.py"):
             (self.skill / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / name, self.skill / name)
@@ -73,6 +73,8 @@ fi""")
         for _ in range(2):
             self.install("runtime", root=self.skill)
         self.assertTrue((self.skill / ".venv/bin/python").is_file())
+        self.assertEqual((self.home / "installed.txt").read_bytes(), (ROOT / "docs/requirements.md").read_bytes())
+        self.assertFalse((self.skill / "requirements.txt").exists())
         self.assertTrue((self.home / "preflight").is_file())
         self.assertTrue((self.home / "headless").is_file())
         self.assertFalse((self.skill / ".installed-by-download-anything").exists())
@@ -116,6 +118,8 @@ fi""")
         self.assertTrue((self.skill / ".venv/bin/node").samefile(self.bin / "node"))
         self.assertTrue((self.skill / ".venv/bin/pikpak").samefile(self.bin / "pikpak"))
         self.assertTrue((self.skill / "scripts/import_pikpak.py").is_file())
+        self.assertEqual((ROOT / "requirements.txt").read_text().strip(), "-r docs/requirements.md")
+        self.assertEqual((self.skill / "requirements.txt").read_bytes(), (ROOT / "docs/requirements.md").read_bytes())
         self.assertIn("ffmpeg-binaries", (self.home / "installed.txt").read_text())
         self.assertTrue((self.home / "preflight").is_file())
         self.assertTrue((self.home / "headless").is_file())
@@ -177,7 +181,7 @@ fi""")
 [ "$1" = clone ]
 [ "$7" = https://github.com/jiangbo9510/download-anything.git ]
 mkdir -p "$8"
-cp -R "$FIXTURE/SKILL.md" "$FIXTURE/agents" "$FIXTURE/scripts" "$FIXTURE/requirements.txt" "$8/"
+cp -R "$FIXTURE/SKILL.md" "$FIXTURE/agents" "$FIXTURE/scripts" "$FIXTURE/docs" "$8/"
 """)
         self.install("cursor", stdin=script)
         self.assertTrue((self.skill / "scripts/download.py").is_file())

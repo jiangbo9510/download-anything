@@ -36,7 +36,7 @@ install_skill() {
             ;;
     esac
     cd "$source_dir"
-    for file in SKILL.md agents/openai.yaml requirements.txt scripts/download.py; do
+    for file in SKILL.md agents/openai.yaml docs/requirements.md scripts/download.py; do
         [ -f "$file" ] || fail "缺少安装文件 $file"
     done
 
@@ -52,7 +52,7 @@ install_skill() {
             fail "保留已有目录 $link"
         fi
     done
-    for path in .venv .venv/bin .venv/renderer agents scripts SKILL.md requirements.txt agents/openai.yaml scripts/*.py; do
+    for path in .venv .venv/bin .venv/renderer agents scripts docs SKILL.md requirements.txt docs/requirements.md agents/openai.yaml scripts/*.py; do
         [ ! -L "$skill/$path" ] || fail "保留已有链接 $skill/$path"
     done
 
@@ -60,13 +60,12 @@ install_skill() {
         mkdir -p "$skill"
         touch "$skill/.installed-by-download-anything"
     fi
-    requirements=$tmp/requirements.txt
+    requirements=docs/requirements.md
     system_media=no
     if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
         system_media=yes
-        sed '/^ffmpeg-binaries[>=]/d' requirements.txt >"$requirements"
-    else
-        cp requirements.txt "$requirements"
+        requirements=$tmp/requirements.txt
+        sed '/^ffmpeg-binaries[>=]/d' docs/requirements.md >"$requirements"
     fi
     py=$skill/.venv/bin/python
     if command -v uv >/dev/null; then
@@ -107,7 +106,7 @@ for name in ("ffmpeg", "ffprobe"):
         return 0
     fi
     mkdir -p "$skill/agents" "$skill/scripts"
-    cp requirements.txt "$skill/"
+    cp docs/requirements.md "$skill/requirements.txt"
     cp agents/openai.yaml "$skill/agents/"
     cp scripts/*.py "$skill/scripts/"
     cp SKILL.md "$skill/"

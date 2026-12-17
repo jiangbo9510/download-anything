@@ -75,7 +75,7 @@ class PowerShellTests(unittest.TestCase):
         script = re.sub(r"& (\$(?:Program|python|candidate))\b", r"Invoke-Stub \1", script)
         (self.root / "install.ps1").write_text(script, encoding="ascii")
         with zipfile.ZipFile(self.root / "fixture.zip", "w") as archive:
-            for file in ["SKILL.md", "requirements.txt", "agents/openai.yaml",
+            for file in ["SKILL.md", "docs/requirements.md", "agents/openai.yaml",
                          *(p.relative_to(ROOT) for p in (ROOT / "scripts").glob("*.py"))]:
                 dest = self.root / file
                 dest.parent.mkdir(exist_ok=True)
@@ -109,6 +109,7 @@ class PowerShellTests(unittest.TestCase):
                 for command in (local, remote):
                     self.install(command)
                     self.assertEqual((self.skill / "SKILL.md").read_bytes(), (ROOT / "SKILL.md").read_bytes())
+                    self.assertEqual((self.skill / "requirements.txt").read_bytes(), (ROOT / "docs/requirements.md").read_bytes())
                     for name, folder in CLIENTS.items():
                         path = self.home / folder / "download-anything"
                         if name in ("codex", target) or target == "all":
@@ -136,14 +137,15 @@ class PowerShellTests(unittest.TestCase):
 
     def test_local_runtime_does_not_register_or_replace_the_skill(self):
         self.skill.mkdir(parents=True)
-        for name in ("install.ps1", "SKILL.md", "requirements.txt"):
+        for name in ("install.ps1", "SKILL.md"):
             shutil.copyfile(self.root / name, self.skill / name)
-        for name in ("scripts", "agents"):
+        for name in ("scripts", "agents", "docs"):
             shutil.copytree(self.root / name, self.skill / name)
         before = {p: p.read_bytes() for p in self.skill.rglob("*") if p.is_file()}
         self.install(f"& '{self.skill / 'install.ps1'}' runtime", FAIL_WEB="1")
         self.assertTrue((self.skill / ".venv/Scripts/python.exe").is_file())
-        self.assertEqual((self.home / "deps.txt").read_bytes(), (self.skill / "requirements.txt").read_bytes())
+        self.assertEqual((self.home / "deps.txt").read_bytes(), (self.skill / "docs/requirements.md").read_bytes())
+        self.assertFalse((self.skill / "requirements.txt").exists())
         for folder in (".claude", ".gemini", ".cursor"):
             self.assertFalse((self.home / folder).exists())
         link = self.home / "client"
