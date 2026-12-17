@@ -82,6 +82,16 @@ bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/jiangbo9510/do
 
 The clients share one skill and Python environment in `~/.agents/skills/download-anything`. Codex reads this directory directly. The installer adds links for the other clients you select, using NTFS junctions on Windows. Run the same command again to update. Some YouTube formats also require Node.js or Deno.
 
+### Install with the Skills CLI
+
+For a project-local copy, run this in your project with Node.js installed.
+
+```sh
+npx skills add jiangbo9510/download-anything --project
+```
+
+On first use, the agent asks to install dependencies in the skill folder. To prepare them manually, run `sh ./install.sh runtime` on macOS or Linux, or `.\install.ps1 runtime` in Windows PowerShell, inside that folder. This prepares only the local Python environment, media tools and Chromium renderer. Update through the channel you installed from. Avoid mixing a global Skills CLI install with the standalone installer at the same path.
+
 ## Download a link
 
 Ask in your preferred language. The agent uses it for results, consent requests, error explanations and PikPak links. If you send just a URL, the agent keeps the conversation language.

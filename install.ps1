@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position=0)]
-    [ValidateSet('codex', 'claude-code', 'antigravity', 'cursor', 'all')]
+    [ValidateSet('codex', 'claude-code', 'antigravity', 'cursor', 'all', 'runtime')]
     [string] $Target = 'all'
 )
 
@@ -29,7 +29,19 @@ function Get-LocalEntry([string] $Path) {
     Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
 }
 
-$skill = [IO.Path]::GetFullPath((Join-Path $profileDir '.agents/skills/download-anything'))
+$source = $PSScriptRoot
+$runtime = $Target -eq 'runtime'
+if ($runtime) {
+    if (-not $source) { throw 'Run runtime from a local copy of install.ps1.' }
+    # A client may link to the skill. Anchor the environment to the actual copy.
+    $root = Get-LocalEntry $source
+    if ($root.LinkType -in 'Junction', 'SymbolicLink' -and $root.Target) {
+        $source = [IO.Path]::GetFullPath([IO.Path]::Combine($root.Parent.FullName, [string]$root.Target))
+    }
+    $skill = $source
+} else {
+    $skill = [IO.Path]::GetFullPath((Join-Path $profileDir '.agents/skills/download-anything'))
+}
 $marker = Join-Path $skill '.installed-by-download-anything'
 $venv = Join-Path $skill '.venv'
 $bin = if ($windowsHost) { 'Scripts' } else { 'bin' }
@@ -44,7 +56,7 @@ $clients = @{
 # Check all selected entry points before changing the shared environment.
 $existing = Get-LocalEntry $skill
 if ($existing -and (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-    -not (Test-Path -LiteralPath $marker -PathType Leaf))) {
+    (-not $runtime -and -not (Test-Path -LiteralPath $marker -PathType Leaf)))) {
     throw "Refusing to overwrite an unmanaged installation at $skill."
 }
 $links = foreach ($client in $clients.Keys) {
@@ -60,7 +72,6 @@ $links = foreach ($client in $clients.Keys) {
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('download-anything-' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($temp)
 try {
-    $source = $PSScriptRoot
     if (-not $source) {
         $zip = Join-Path $temp 'source.zip'
         Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jiangbo9510/download-anything/archive/refs/heads/main.zip' -OutFile $zip
@@ -113,8 +124,10 @@ try {
         }
     }
 
-    $null = [IO.Directory]::CreateDirectory($skill)
-    if (-not $existing) { [IO.File]::WriteAllText($marker, '') }
+    if (-not $runtime -and -not $existing) {
+        $null = [IO.Directory]::CreateDirectory($skill)
+        [IO.File]::WriteAllText($marker, '')
+    }
     $requirements = Join-Path $source 'requirements.txt'
     $ffmpeg = Find-Application 'ffmpeg'
     $ffprobe = Find-Application 'ffprobe'
@@ -140,6 +153,7 @@ try {
 
     $check = @'
 import sys
+sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import gallery_dl, packaging, playwright, yt_dlp
 import browser_session, download, snapshot
@@ -162,16 +176,20 @@ for name in TOOLS:
         $env:PLAYWRIGHT_BROWSERS_PATH = $oldRenderer
     }
 
-    foreach ($file in $files) {
-        $destination = Join-Path $skill $file
-        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
-        [IO.File]::Copy((Join-Path $source $file), $destination, $true)
+    if ($runtime) {
+        Write-Output "Prepared download-anything runtime at $venv"
+    } else {
+        foreach ($file in $files) {
+            $destination = Join-Path $skill $file
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+            [IO.File]::Copy((Join-Path $source $file), $destination, $true)
+        }
+        foreach ($link in $links) {
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($link))
+            $null = New-Item -ItemType $linkType -Path $link -Value $skill
+        }
+        Write-Output "Installed download-anything at $skill"
     }
-    foreach ($link in $links) {
-        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($link))
-        $null = New-Item -ItemType $linkType -Path $link -Value $skill
-    }
-    Write-Output "Installed download-anything at $skill"
     Write-Output "& '$python' '$(Join-Path $skill 'scripts/download.py')' --doctor"
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force

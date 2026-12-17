@@ -11,11 +11,12 @@ install_skill() {
     claude=$HOME/.claude/skills/download-anything
     antigravity=$HOME/.gemini/config/skills/download-anything
     cursor=$HOME/.cursor/skills/download-anything
-    usage='用法: ./install.sh [codex|claude-code|antigravity|cursor|all]'
+    usage='用法: ./install.sh [codex|claude-code|antigravity|cursor|all|runtime]'
     [ "$#" -le 1 ] || fail "$usage"
     # Codex reads the shared directory directly. Other clients use links to it.
-    case ${1-all} in
-        codex)       set -- ;;
+    target=${1-all}
+    case $target in
+        codex|runtime) set -- ;;
         claude-code) set -- "$claude" ;;
         antigravity) set -- "$antigravity" ;;
         cursor)      set -- "$cursor" ;;
@@ -28,6 +29,7 @@ install_skill() {
     case $0 in
         */install.sh|install.sh) source_dir=$(CDPATH= cd -P "$(dirname "$0")" && pwd) ;;
         *)
+            [ "$target" != runtime ] || fail 'Run sh ./install.sh runtime from the installed skill folder.'
             source_dir=$tmp/source
             GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch main \
                 https://github.com/jiangbo9510/download-anything.git "$source_dir" </dev/null
@@ -38,7 +40,9 @@ install_skill() {
         [ -f "$file" ] || fail "缺少安装文件 $file"
     done
 
-    if [ -L "$skill" ] || { [ -e "$skill" ] && [ ! -f "$skill/.installed-by-download-anything" ]; }; then
+    if [ "$target" = runtime ]; then
+        skill=$source_dir
+    elif [ -L "$skill" ] || { [ -e "$skill" ] && [ ! -f "$skill/.installed-by-download-anything" ]; }; then
         fail "保留已有目录，请先检查 $skill"
     fi
     for link in "$@"; do
@@ -48,12 +52,14 @@ install_skill() {
             fail "保留已有目录 $link"
         fi
     done
-    for path in .venv agents scripts SKILL.md requirements.txt agents/openai.yaml scripts/*.py; do
+    for path in .venv .venv/bin .venv/renderer agents scripts SKILL.md requirements.txt agents/openai.yaml scripts/*.py; do
         [ ! -L "$skill/$path" ] || fail "保留已有链接 $skill/$path"
     done
 
-    mkdir -p "$skill"
-    touch "$skill/.installed-by-download-anything"
+    if [ "$target" != runtime ]; then
+        mkdir -p "$skill"
+        touch "$skill/.installed-by-download-anything"
+    fi
     requirements=$tmp/requirements.txt
     system_media=no
     if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
@@ -96,6 +102,10 @@ for name in ("ffmpeg", "ffprobe"):
     # Keep the anonymous page renderer separate from all personal browser profiles.
     PLAYWRIGHT_BROWSERS_PATH="$skill/.venv/renderer" "$py" -I -m playwright install --only-shell chromium ||
         printf '%s\n' '独立渲染器安装失败，部分动态图片可能无法保存。可重新运行安装器。' >&2
+    if [ "$target" = runtime ]; then
+        printf 'Runtime ready at %s\n' "$skill/.venv"
+        return 0
+    fi
     mkdir -p "$skill/agents" "$skill/scripts"
     cp requirements.txt "$skill/"
     cp agents/openai.yaml "$skill/agents/"

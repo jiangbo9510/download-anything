@@ -31,7 +31,8 @@ function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
 }
 function Invoke-Stub($program) {
     $global:LASTEXITCODE = 0
-    $dir = Join-Path $env:USERPROFILE '.agents/skills/download-anything/.venv'
+    $dir = $env:EXPECTED_VENV
+    if (-not $dir) { $dir = Join-Path $env:USERPROFILE '.agents/skills/download-anything/.venv' }
     if ($args[0] -eq 'venv' -or $args[2] -eq 'venv') {
         if ($args[3] -ne $dir) { throw 'venv path' }
         $null = New-Item -ItemType File -Path (Join-Path $dir 'Scripts/python.exe') -Force
@@ -132,6 +133,46 @@ class PowerShellTests(unittest.TestCase):
         script.write_text(re.sub("[a-f0-9]{64}", checksum, script.read_text(encoding="ascii")), encoding="ascii")
         self.install(r".\install.ps1")
         self.assertTrue((self.skill / ".venv/Scripts/python.exe").is_file())
+
+    def test_local_runtime_does_not_register_or_replace_the_skill(self):
+        self.skill.mkdir(parents=True)
+        for name in ("install.ps1", "SKILL.md", "requirements.txt"):
+            shutil.copyfile(self.root / name, self.skill / name)
+        for name in ("scripts", "agents"):
+            shutil.copytree(self.root / name, self.skill / name)
+        before = {p: p.read_bytes() for p in self.skill.rglob("*") if p.is_file()}
+        self.install(f"& '{self.skill / 'install.ps1'}' runtime", FAIL_WEB="1")
+        self.assertTrue((self.skill / ".venv/Scripts/python.exe").is_file())
+        self.assertEqual((self.home / "deps.txt").read_bytes(), (self.skill / "requirements.txt").read_bytes())
+        for folder in (".claude", ".gemini", ".cursor"):
+            self.assertFalse((self.home / folder).exists())
+        link = self.home / "client"
+        link_type = "Junction" if os.name == "nt" else "SymbolicLink"
+        self.install(f"New-Item -ItemType {link_type} -Path '{link}' -Value '{self.skill}'\n"
+                     f"& '{link / 'install.ps1'}' runtime")
+        self.assertTrue(link.samefile(self.skill))
+        self.assertEqual(before, {p: p.read_bytes() for p in self.skill.rglob("*")
+                                  if p.is_file() and ".venv" not in p.parts})
+        self.install(r".\install.ps1 codex", error="unmanaged")
+
+    def test_project_runtime_preserves_other_installations(self):
+        self.skill.mkdir(parents=True)
+        venv = self.root / ".venv"
+        self.install(r".\install.ps1 runtime", EXPECTED_VENV=str(venv), FAIL_CHECK="1", error="failed with exit code")
+        self.install(r".\install.ps1 runtime", EXPECTED_VENV=str(venv))
+        self.assertTrue((venv / "Scripts/python.exe").is_file())
+        self.assertFalse((self.root / ".installed-by-download-anything").exists())
+        self.assertEqual(list(self.skill.iterdir()), [])
+
+    def test_runtime_rejects_remote_script_or_linked_environment(self):
+        self.install(r"& ([scriptblock]::Create((Get-Content .\install.ps1 -Raw))) runtime",
+                     error="local copy", FAIL_WEB="1")
+        link_type = "Junction" if os.name == "nt" else "SymbolicLink"
+        self.install(f"New-Item -ItemType {link_type} -Path ./.venv -Value '{self.bin}'\n"
+                     r".\install.ps1 runtime", error="existing link")
+        self.assertFalse((self.home / "deps.txt").exists())
+        self.assertFalse(self.skill.exists())
+        self.assertFalse((self.bin / "Scripts").exists())
 
     def test_invalid_or_failed_install(self):
         for args in ("unknown", "codex cursor"):

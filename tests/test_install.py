@@ -14,7 +14,7 @@ class InstallTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name) / "test home"
+        self.home = Path(temp.name).resolve() / "test home"
         self.bin = self.home / "bin"
         self.bin.mkdir(parents=True)
         self.skill = self.home / ".agents/skills/download-anything"
@@ -54,12 +54,33 @@ fi""")
         executable.write_text("#!/bin/sh\nset -e\n" + content + "\n")
         executable.chmod(0o755)
 
-    def install(self, *targets, stdin=None, success=True):
+    def install(self, *targets, stdin=None, success=True, root=None):
         command = [str(ROOT / "install.sh")] if stdin is None else ["/bin/sh", "-s", "--"]
+        if root:
+            command = ["/bin/sh", str(root / "install.sh")]
         result = subprocess.run([*command, *targets], env=self.env, cwd=self.home, input=stdin,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result
+
+    def test_market_runtime_only_uses_the_installed_copy(self):
+        self.skill.mkdir(parents=True)
+        for name in ("SKILL.md", "install.sh", "requirements.txt", "agents/openai.yaml",
+                     "scripts/download.py", "scripts/messages.py"):
+            (self.skill / name).parent.mkdir(exist_ok=True)
+            shutil.copyfile(ROOT / name, self.skill / name)
+        (self.skill / "SKILL.md").write_text("market copy")
+        for _ in range(2):
+            self.install("runtime", root=self.skill)
+        self.assertTrue((self.skill / ".venv/bin/python").is_file())
+        self.assertTrue((self.home / "preflight").is_file())
+        self.assertTrue((self.home / "headless").is_file())
+        self.assertFalse((self.skill / ".installed-by-download-anything").exists())
+        self.assertFalse(any(link.parent.exists() for link in self.links))
+        self.install("codex", success=False)
+        self.assertEqual((self.skill / "SKILL.md").read_text(), "market copy")
+        (self.skill / ".venv/renderer").symlink_to(self.home)
+        self.install("runtime", root=self.skill, success=False)
 
     def test_select_clients_without_changing_other_entries(self):
         claude, antigravity, cursor = self.links
@@ -81,6 +102,7 @@ fi""")
 
     def test_unknown_or_extra_target_fails_before_clone_or_install(self):
         self.command("git", 'touch "$HOME/cloned"')
+        self.install("runtime", stdin=(ROOT / "install.sh").read_text(), success=False)
         for args in [("unknown",), ("",), ("cursor", "codex")]:
             self.install(*args, stdin=(ROOT / "install.sh").read_text(), success=False)
             self.install(*args, success=False)

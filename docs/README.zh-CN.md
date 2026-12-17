@@ -82,6 +82,16 @@ bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/jiangbo9510/do
 
 各平台共用 `~/.agents/skills/download-anything` 中的 Skill 和 Python 环境。Codex 直接读取该目录，其他平台按需添加链接，Windows 使用 NTFS 目录联接。再次运行同一命令即可更新。部分 YouTube 格式还需要 Node.js 或 Deno。
 
+### 通过 Skills CLI 安装
+
+已安装 Node.js 时，可在项目目录执行以下命令，仅为当前项目安装。
+
+```sh
+npx skills add jiangbo9510/download-anything --project
+```
+
+首次使用时，助手会询问是否在该 Skill 目录内安装依赖。也可进入该目录，手动运行 `sh ./install.sh runtime`（macOS 或 Linux）或 `.\install.ps1 runtime`（Windows PowerShell）。此操作只准备当前副本的 Python 环境、媒体工具和 Chromium 渲染器。后续通过原渠道更新，避免在同一路径混用 Skills CLI 全局安装和独立安装器。
+
 ## 下载一个链接
 
 用你习惯的语言告诉助手要保存什么。下载结果、授权询问、错误说明和 PikPak 链接文字会跟随你的语言。只发送网址时，助手会沿用当前对话的语言。

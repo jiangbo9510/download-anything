@@ -17,6 +17,7 @@ description: Download a video, gallery, audio file, HLS/DASH stream or offline a
 
 在本文件所在目录运行。默认输出到 `~/Downloads/download-anything`，用户指定目录时添加 `-o 目录`。使用单个 URL，不自动展开作者主页、关联推荐或整站。只处理用户有权访问的内容。
 
+- 如果是通过市场或 Skills CLI 安装的副本，先检查本目录的 `.venv` 解释器。有可用环境就直接运行。没有时，说明需要联网安装 Python 依赖、媒体工具和独立 Chromium 渲染器，获得安装授权后在本目录运行 `sh ./install.sh runtime`（macOS 或 Linux）或 `.\install.ps1 runtime`（Windows PowerShell）。该模式只准备当前副本的环境。准备失败则报告原因并停止，修复后可重跑同一命令。缺少安装脚本时从原渠道更新，勿在市场副本中执行无参数安装。
 - 在源码根目录安装或更新。Windows 10/11 x64 在 PowerShell 中执行 `.\install.ps1`，macOS 或 Linux 执行 `./install.sh`。默认安装全部四个平台，单独安装时追加 `codex`、`claude-code`、`antigravity` 或 `cursor`，如 `.\install.ps1 claude-code`。优先使用 uv 或 Python 3.11+（含 venv 和 pip），Windows 缺少两者时会校验并临时使用 uv。日常下载不自动更新。
 - Windows 的所有命令都用 `.\.venv\Scripts\python.exe` 替换下文的 `.venv/bin/python`，无需激活环境。例如 `.\.venv\Scripts\python.exe .\scripts\download.py 'URL'`。诊断、重试和 PikPak 导入也使用这个解释器。
 - 安装器会在 `.venv/renderer` 准备独立的无界面 Chromium。仅当公开快照页的懒加载图片无法直接保存时使用，不连接个人浏览器，也不参与登录检查。若安装失败，可重新运行安装器。
