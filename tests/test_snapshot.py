@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -29,6 +30,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("未保存", self.html)
 
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="zh"))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -54,6 +56,33 @@ class SnapshotTests(unittest.TestCase):
             self.assertNotIn("\\", unquote(path))
             self.assertTrue((self.root / unquote(path)).is_file(), path)
             self.assertIn(path, self.md)
+
+    def test_localize_generated_labels_and_errors_only(self):
+        def fetch(url, kind, directory):
+            if url.endswith("private.png"):
+                raise RuntimeError("HTTP 403 拒绝访问")
+            return self.fetch(url, kind, directory)
+
+        with patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="en-US"):
+            self.save("""<html lang="zh-Hant"><title>原文標題</title><article>需要登录
+                <img src="one.png" alt="原圖"><img src="private.png">
+                <video src="clip.mp4"></video><a href="file.pdf">附件</a></article></html>""", fetch)
+        self.assertEqual(self.soup.html["lang"], "zh-Hant")
+        self.assertEqual(self.items[1]["error"], "HTTP 403 Access denied.")
+        self.assertEqual(self.items[0]["path"], "images/文件 1.image")
+        for document in (self.html, self.md):
+            for phrase in ("原文標題", "需要登录", "原圖", "附件", "Open video", "not saved", "Access denied"):
+                self.assertIn(phrase, document)
+
+    def test_language_fallback_does_not_copy_untrusted_markup(self):
+        html = '<html lang="en&quot; onload=&quot;bad()"><article>Text<img src="a.png"></article></html>'
+        for lang, title, alt in (("en", "Offline snapshot", "Image"), ("zh", "离线快照", "图片")):
+            with self.subTest(lang=lang), patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG=lang):
+                self.save(html)
+                self.assertEqual(self.soup.html.attrs, {"lang": lang})
+                self.assertEqual(self.soup.title.string, title)
+                self.assertEqual(self.soup.img["alt"], alt)
+                self.assertNotIn("onload", self.html)
 
     def test_chinese_post(self):
         self.save("""

@@ -21,11 +21,13 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from messages import text
+
 TOOLS = {
-    "yt-dlp": "视频和流媒体下载",
-    "gallery-dl": "图集下载",
-    "ffmpeg": "音视频合并或封装",
-    "ffprobe": "媒体轨道校验",
+    "yt-dlp": ("视频和流媒体下载", "downloading videos and streams"),
+    "gallery-dl": ("图集下载", "downloading galleries"),
+    "ffmpeg": ("音视频合并或封装", "merging or remuxing audio and video"),
+    "ffprobe": ("媒体轨道校验", "checking media tracks"),
 }
 TTL = 24 * 3600
 TIMEOUT = 2.0
@@ -47,12 +49,14 @@ def find_executable(name, *, path=None):
 
 def _probe(name, timeout):
     path = find_executable(name)
-    row = dict(name=name, purpose=TOOLS[name], path=None, availability="missing", version=None, source=None,
-               latest=None, checked_at=None, status="unknown", reason="未安装或不在 PATH 中")
+    row = dict(name=name, purpose=text(*TOOLS[name]), path=None, availability="missing", version=None, source=None,
+               latest=None, checked_at=None, status="unknown",
+               reason=text("未安装或不在 PATH 中", "Not installed or missing from PATH"))
     if not path:
         found = shutil.which(name, mode=os.F_OK) if sys.platform != "win32" else None
         if found:
-            row.update(path=os.path.abspath(found), availability="unavailable", reason="没有执行权限")
+            row.update(path=os.path.abspath(found), availability="unavailable",
+                       reason=text("没有执行权限", "No permission to run this program"))
         return row
     row["path"] = os.path.abspath(path)
     arg = "-version" if name.startswith("ff") else "--version"
@@ -60,12 +64,13 @@ def _probe(name, timeout):
         result = subprocess.run([row["path"], arg], stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=timeout, check=True)
     except (OSError, subprocess.SubprocessError):
-        row.update(availability="unavailable", reason="版本命令执行失败或超时")
+        row.update(availability="unavailable", reason=text("版本命令执行失败或超时", "Version check failed or timed out"))
         return row
     line = result.stdout[:256].decode(errors="replace").strip()
     match = re.match(r"(?:(?:ffmpeg|ffprobe) version )?v?(\d[\w.+-]*)(?:\s|$)", line)
     row.update(availability="available", version=match[1] if match else None,
-               reason="未查询新版" if match else "无法解析本地版本")
+               reason=text("未查询新版", "Updates not checked") if match else
+               text("无法解析本地版本", "Could not read the installed version"))
     return row
 
 
@@ -156,7 +161,7 @@ def _check(key, cache_file, refresh, deadline):
         candidate = _latest(source, package, current)
         _version(candidate)
         if time.monotonic() >= deadline:
-            return None, None, "查新超时"
+            return None, None, text("查新超时", "Update check timed out")
         now = time.time()
         try:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
@@ -167,13 +172,13 @@ def _check(key, cache_file, refresh, deadline):
             pass  # A read-only cache must not turn an otherwise successful check into an error.
         return candidate, now, None
     except HTTPError as exc:
-        return None, None, f"版本服务返回 HTTP {exc.code}"
+        return None, None, text(f"版本服务返回 HTTP {exc.code}", f"Update service returned HTTP {exc.code}")
     except TimeoutError:
-        return None, None, "查新超时"
+        return None, None, text("查新超时", "Update check timed out")
     except (OSError, HTTPException, EOFError, zlib.error):
-        return None, None, "版本服务不可用"
+        return None, None, text("版本服务不可用", "Update service unavailable")
     except (ValueError, TypeError, KeyError, AttributeError, ImportError):
-        return None, None, "无可比较的兼容版本"
+        return None, None, text("无可比较的兼容版本", "No compatible version to compare")
 
 
 class Components:
@@ -187,7 +192,7 @@ class Components:
     def local(self, name, *, timeout=5):
         """For site matching, do not start a network request."""
         if name not in TOOLS:
-            raise ValueError("未知组件")
+            raise ValueError(text("未知组件", "Unknown component"))
         if name not in self._local:
             self._local[name] = _probe(name, timeout)
         return self._local[name].copy()
@@ -195,7 +200,9 @@ class Components:
     def require(self, name, *, refresh=False):
         row = self.local(name)
         if row["availability"] != "available":
-            raise RuntimeError(f"{name} {row['reason']}，请安装或修复该组件以用于{TOOLS[name]}")
+            raise RuntimeError(text(
+                f"{name} {row['reason']}，请安装或修复该组件以用于{row['purpose']}",
+                f"{row['reason']}. Install or repair {name} before {row['purpose']}."))
         if row["version"] and name not in self._sources:
             try:
                 key = _origin(row)
@@ -216,7 +223,7 @@ class Components:
                 try:
                     threading.Thread(target=run, daemon=True).start()
                 except RuntimeError:
-                    result.set_result((None, None, "无法启动版本检查"))
+                    result.set_result((None, None, text("无法启动版本检查", "Could not start the update check")))
         return row["path"]
 
     def reports(self, wait=False):
@@ -228,7 +235,7 @@ class Components:
                 continue
             key = self._sources[name]
             if not key:
-                row["reason"] = "无法确认安装源或发布通道"
+                row["reason"] = text("无法确认安装源或发布通道", "Unknown installation source or release channel")
                 continue
             source, package, current = key
             row.update(source=source, package=package, package_version=current)
@@ -236,16 +243,18 @@ class Components:
             try:
                 latest, checked, reason = result.result(timeout=max(0, deadline - time.monotonic()) if wait else 0)
             except TimeoutError:
-                row["reason"] = "查新超时" if time.monotonic() >= deadline else "任务结束时查新尚未完成"
+                row["reason"] = (text("查新超时", "Update check timed out") if time.monotonic() >= deadline else
+                                 text("任务结束时查新尚未完成", "Update check still pending when the task finished"))
                 continue
             row.update(latest=latest, checked_at=checked, reason=reason)
             if latest:
                 if _version(current) < _version(latest):
-                    row.update(status="outdated", reason=f"可通过原渠道 {source} 更新 {package}")
+                    row.update(status="outdated", reason=text(f"可通过原渠道 {source} 更新 {package}",
+                                                              f"Update {package} via {source}"))
                 elif _version(current) == _version(latest):
                     row["status"] = "current"
                 else:
-                    row["reason"] = "本地版本高于候选版本"
+                    row["reason"] = text("本地版本高于候选版本", "Installed version is newer than the available release")
         return rows
 
     def doctor(self, refresh=False):

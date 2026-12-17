@@ -84,7 +84,7 @@ The clients share one skill and Python environment in `~/.agents/skills/download
 
 ## Download a link
 
-Ask your agent in plain language.
+Ask in your preferred language. The agent uses it for results, consent requests, error explanations and PikPak links. If you send just a URL, the agent keeps the conversation language.
 
 > Use $download-anything to save https://draven.co/whys-the-design-mysql-b-plus-tree/ for offline reading, including the images.
 
@@ -120,6 +120,8 @@ New to PikPak? [Sign up with this project’s referral link](https://mypikpak.co
 The skill runs [`pikpak upload`](https://github.com/pikcloud/skills/blob/main/skills/pikpak-cli/SKILL.md) to save the result in the root of the signed-in account. For a folder, it preserves the layout and includes only successful files listed in `download-report.json`. The report and unrelated files stay local. If an upload is interrupted, check PikPak before trying again. Your local files remain available.
 
 ## Terminal usage
+
+Terminal messages use Chinese for Chinese locales and English otherwise. To override this for a command, set `DOWNLOAD_ANYTHING_LANG` to `zh` or `en` in its environment. Saved content, paths and JSON keys keep their original values.
 
 **Windows PowerShell**
 

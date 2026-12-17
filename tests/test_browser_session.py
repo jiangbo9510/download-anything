@@ -195,6 +195,7 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn("MARKER", str(error.exception))
             self.assertIsNone(s.take_download(URL))
 
+    @patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="zh")
     def test_shared_manual_verification_rechecks_each_resource(self):
         with self.session as s, patch("sys.stderr", new_callable=io.StringIO) as stderr:
             s.prepare(URL)
@@ -206,6 +207,16 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(stderr.getvalue().count("请在原站"), 1)
             self.page.bring_to_front.assert_called_once()
             self.assertEqual(self.page.wait_for_timeout.call_count, 3)
+
+    @patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="en")
+    def test_english_manual_verification(self):
+        with self.session as s, patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            s.prepare(URL)
+            self.page.content.return_value = CAPTCHA
+            self.page.wait_for_timeout.side_effect = lambda _: setattr(self.page.content, "return_value", ARTICLE)
+            self.assertTrue(s.recover(URL, "需要浏览器验证"))
+            self.assertIn("resume automatically", stderr.getvalue())
+            self.page.bring_to_front.assert_called_once()
 
     def test_login_must_return_to_target_with_account_evidence(self):
         self.page.content.return_value = '<input type="password">'

@@ -84,7 +84,7 @@ bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/jiangbo9510/do
 
 ## 下载一个链接
 
-直接告诉助手你要保存什么。
+用你习惯的语言告诉助手要保存什么。下载结果、授权询问、错误说明和 PikPak 链接文字会跟随你的语言。只发送网址时，助手会沿用当前对话的语言。
 
 > 用 $download-anything 保存 https://draven.co/whys-the-design-mysql-b-plus-tree/ ，我要离线阅读，保留正文图片。
 
@@ -120,6 +120,8 @@ bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/jiangbo9510/do
 Skill 通过 [`pikpak upload`](https://github.com/pikcloud/skills/blob/main/skills/pikpak-cli/SKILL.md) 将成品导入当前账号的云盘根目录。多文件结果会保留目录结构，只上传 `download-report.json` 中标记成功的文件。下载报告和无关文件留在本地。上传中断时，请先核对云端再决定是否重试，本地文件会保留。
 
 ## 在终端使用
+
+直接运行脚本时，中文系统语言使用中文提示，其他语言使用英文。可在单次命令的环境中将 `DOWNLOAD_ANYTHING_LANG` 设为 `zh` 或 `en`。原文、路径和 JSON 键名保持不变。
 
 **Windows PowerShell**
 

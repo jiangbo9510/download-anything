@@ -17,6 +17,7 @@ import media
 import network as net
 from components import Components
 from import_pikpak import offer
+from messages import text, translate
 
 RETRY_WINDOW = 15 * 60
 
@@ -40,17 +41,24 @@ class Parser(argparse.ArgumentParser):
 
 
 def parse(argv):
-    parser = Parser(description="下载一个 URL；直链原样保存，支持的站点用专用工具，其他网页离线归档。")
-    parser.add_argument("url", nargs="?", help="单个 HTTP(S) 链接，使用 - 从标准输入读取")
+    parser = Parser(description=text("下载一个 URL。直链原样保存，支持的站点用专用工具，其他网页离线归档。",
+                                     "Download a file or media item, or save an unsupported webpage offline."))
+    parser.add_argument("url", nargs="?", help=text("单个 HTTP(S) 链接，使用 - 从标准输入读取",
+                                                  "One HTTP(S) URL, or - to read from standard input"))
     parser.add_argument("-o", "--output", type=Path, default=Path.home() / "Downloads/download-anything",
-                        help="保存到指定目录，默认 ~/Downloads/download-anything")
-    parser.add_argument("--doctor", action="store_true", help="只检查四个下载与媒体组件")
-    parser.add_argument("--refresh", action="store_true", help="诊断时忽略版本缓存")
+                        help=text("保存到指定目录，默认 ~/Downloads/download-anything",
+                                  "Output directory (default ~/Downloads/download-anything)"))
+    parser.add_argument("--doctor", action="store_true", help=text("只检查四个下载与媒体组件", "Check the four download and media tools"))
+    parser.add_argument("--refresh", action="store_true", help=text("诊断时忽略版本缓存", "Ignore cached versions during diagnosis"))
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--browser", action="store_true", help="授权使用当前站点的临时浏览器，在原站手动验证")
+    group.add_argument("--browser", action="store_true", help=text("授权使用当前站点的临时浏览器，在原站手动验证",
+                                                                  "Allow a temporary browser for manual verification on this site"))
     group.add_argument("--retry-with-session", metavar="ID",
-                       help="仅供客户端在匿名失败、用户明确同意后，凭当次编号重试一次")
-    parser.add_argument("--youtube-browser", metavar="chrome", help="仅指定匿名失败后检查的 YouTube 配置，例如 chrome:Profile 1")
+                       help=text("仅供客户端在匿名失败、用户明确同意后，凭当次编号重试一次",
+                                 "Retry an anonymous failure once, only with explicit user consent"))
+    parser.add_argument("--youtube-browser", metavar="chrome",
+                        help=text("仅指定匿名失败后检查的 YouTube 配置，例如 chrome:Profile 1",
+                                  "Chrome profile to check after an anonymous YouTube failure, e.g. chrome:Profile 1"))
     args = parser.parse_args(argv)
     if (args.doctor == bool(args.url) or (args.refresh and not args.doctor)
             or (args.doctor and (args.browser or args.retry_with_session is not None))
@@ -239,7 +247,9 @@ class Download:
                 if jar is None:
                     raise
                 del jar
-                question = f"检测到 Chrome 中有 {net.origin(target)[1]} 的登录态，是否允许仅本次使用它重试下载？"
+                host = net.origin(target)[1]
+                question = text(f"检测到你已在 Chrome 登录 {host}。可以使用该登录态重试一次吗？授权仅本次下载有效。",
+                                f"May I use your signed-in Chrome session for {host} to retry this download once?")
                 if not sys.stdin or not sys.stdin.isatty():
                     retry_id = self.pending_retry(url, output, None)
                     self.consent = dict(consent_required=True, prompt=question, retry_id=retry_id)
@@ -324,11 +334,13 @@ class Download:
         for item in items:
             if item["status"] == "ok":
                 continue
-            item["error"] = net.redact(item["error"])
+            item["error"] = translate(net.redact(item["error"]))
             if any(name in item["error"] for name in ("ffmpeg", "ffprobe", "yt-dlp", "gallery-dl")):
-                item["next_step"] = "运行 --doctor 检查所需组件及版本，再重试该项。"
+                item["next_step"] = text("运行 --doctor 检查所需组件及版本，再重试该项。",
+                                         "Run --doctor to check the required tools and versions, then retry this item.")
             else:
-                item["next_step"] = "确认资源地址和访问权限后重试该项。"
+                item["next_step"] = text("确认资源地址和访问权限后重试该项。",
+                                         "Check the URL and your access, then retry this item.")
         failed = sum(item["status"] != "ok" for item in items)
         summary = dict(status="partial" if failed else "ok", engine=self.engine,
                        saved=len({item["path"] for item in items if item["status"] == "ok"}), failed=failed)
@@ -356,16 +368,19 @@ def main(argv=None):
                 job = Download(components, session, args.youtube_browser)
                 result = job.run(args.url, args.output, retry_with_session=args.retry_with_session)
     except RuntimeError as error:
-        result = dict(status="failed", error=net.redact(str(error)))
+        result = dict(status="failed", error=translate(net.redact(str(error))))
     except ImportError:
-        result = dict(status="failed", error="缺少 Python 依赖，请检查 requirements.txt 和虚拟环境")
+        result = dict(status="failed", error=text("缺少 Python 依赖，请检查 requirements.txt 和虚拟环境",
+                                                  "Missing Python dependency. Check requirements.txt and the virtual environment."))
     except (OSError, HTTPException, ValueError):
-        result = dict(status="failed", error="网络响应中断或本地文件写入失败，请检查地址和输出目录")
+        result = dict(status="failed", error=text("网络响应中断或本地文件写入失败，请检查地址和输出目录",
+                                                  "The connection or file write failed. Check the URL and output directory."))
     except KeyboardInterrupt:
-        result = dict(status="failed", error="任务已取消")
+        result = dict(status="failed", error=text("任务已取消", "Cancelled."))
     except Exception:
         # External libraries may include cookies or signed URLs in exception text.
-        result = dict(status="failed", error="处理资源失败，请检查文件类型和组件兼容性")
+        result = dict(status="failed", error=text("处理资源失败，请检查文件类型和组件兼容性",
+                                                  "Could not process this resource. Check the file type and tool compatibility."))
     if job:
         result["engine"] = job.engine
         if job.login and job.login != "unsupported":

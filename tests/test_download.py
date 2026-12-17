@@ -15,6 +15,7 @@ from urllib.request import Request
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import download
 import media
+import messages
 import network as net
 import snapshot
 
@@ -43,6 +44,7 @@ def media_file(url, folder, engine, *args, **kwargs):
 
 class DownloadTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="zh"))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.out = Path(tmp.name).resolve()
@@ -263,6 +265,65 @@ class DownloadTests(unittest.TestCase):
                      ["--browser", "--retry-with-session", "id", YT]):
             with self.assertRaises(RuntimeError):
                 download.parse(args)
+
+    def test_language_precedence_and_help(self):
+        with patch.dict(os.environ, LANG="zh_TW.UTF-8", LC_ALL="", LC_MESSAGES="", DOWNLOAD_ANYTHING_LANG=""):
+            self.assertEqual(messages.language(), "zh")
+            os.environ["LC_MESSAGES"] = "ja_JP.UTF-8"
+            self.assertEqual(messages.language(), "en")
+            os.environ["LC_ALL"] = "zh-Hans"
+            self.assertEqual(messages.language(), "zh")
+            os.environ["DOWNLOAD_ANYTHING_LANG"] = "en-GB"
+            self.assertEqual(messages.language(), "en")
+            with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
+                download.parse(["--help"])
+            self.assertIn("Output directory", output.getvalue())
+            self.assertNotRegex(output.getvalue(), r"[\u4e00-\u9fff]")
+        self.assertEqual(messages.language(), "zh")
+
+    def test_language_switch_preserves_one_time_consent(self):
+        self.detect.return_value = True, False
+        self.login.return_value = YT, "PRIVATE_MARK", "authenticated"
+        self.media.side_effect = RuntimeError("yt-dlp：需要登录")
+        with patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="en"):
+            code, pending, _ = self.cli(YT)
+            self.assertEqual((code, pending["error"]), (1, "yt-dlp: Sign-in is required."))
+            self.assertTrue(pending["consent_required"])
+            self.assertIn("Chrome session for www.youtube.com", pending["prompt"])
+            self.assertIn("once", pending["prompt"])
+            self.assertIsNone(self.media.call_args.kwargs["cookies"])
+            code, refused, prompt = self.cli(YT, answer="no")
+            self.assertEqual(code, 1)
+            self.assertIn("consent was not granted", refused["error"])
+            self.assertEqual(prompt.count("[y/N]"), 1)
+            self.assertIsNone(self.media.call_args.kwargs["cookies"])
+        self.media.side_effect = media_file
+        retry = (YT, "--retry-with-session", pending["retry_id"])
+        code, result, _ = self.cli(*retry)
+        self.assertEqual(code, 0)
+        self.assertIn("导入", result["pikpak"]["message"])
+        self.assertEqual(self.media.call_args.kwargs["cookies"], "PRIVATE_MARK")
+        with patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="en"):
+            code, error, _ = self.cli(*retry)
+            self.assertEqual(code, 1)
+            self.assertIn("already used", error["error"])
+        self.assertEqual(self.media.call_count, 3)
+
+    def test_english_partial_report_preserves_content_and_paths(self):
+        self.out = self.out / "下载目录"
+        self.fetch.side_effect = [response('<article>中文原文<img src="/x.png"></article>'.encode()),
+                                  RuntimeError("HTTP 403 拒绝访问")]
+        with patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="en"):
+            code, result, _ = self.cli(PAGE)
+        self.assertEqual(code, 2)
+        self.assertEqual(result["errors"], ["HTTP 403 Access denied."])
+        folder = Path(result["path"])
+        self.assertTrue(folder.is_relative_to(self.out))
+        self.assertIn("中文原文", (folder / "article.md").read_text(encoding="utf-8"))
+        report = json.loads((folder / "download-report.json").read_text(encoding="utf-8"))
+        self.assertIn("retry", report["items"][-1]["next_step"])
+        self.assertIn("import", result["pikpak"]["message"])
+        self.assertEqual(result["pikpak"]["signup_url"], "https://mypikpak.com/referral/intro?invite_code=grwog8sP")
 
     def test_all_anonymous_failures_ask_without_using_the_session(self):
         self.detect.return_value = True, False

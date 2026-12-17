@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from components import find_executable
+from messages import text
 
 SIGNUP = "https://mypikpak.com/referral/intro?invite_code=grwog8sP"
 INSTALL = "https://mypikpak.com/cli"
@@ -21,8 +22,8 @@ def cli_path():
 
 
 def offer():
-    return dict(message="本次下载的成品可直接导入 PikPak。", cli_available=bool(cli_path()),
-                signup_url=SIGNUP, install_url=INSTALL)
+    return dict(message=text("本次下载的成品可直接导入 PikPak。", "You can import these downloads directly into PikPak."),
+                cli_available=bool(cli_path()), signup_url=SIGNUP, install_url=INSTALL)
 
 
 def report_path(name):
@@ -73,7 +74,9 @@ def prepare(source, staging):
 def upload(source):
     cli = cli_path()
     if not cli:
-        return dict(status="failed", error="未找到 PikPak CLI，请安装后再导入。", install_url=INSTALL, signup_url=SIGNUP)
+        return dict(status="failed", error=text("未找到 PikPak CLI，请安装后再导入。",
+                                                "Install the PikPak CLI before importing files."),
+                    install_url=INSTALL, signup_url=SIGNUP)
     with TemporaryDirectory() as tmp:
         target, count = prepare(source, Path(tmp))
         proc = subprocess.run([cli, "upload", str(target), "-w", "-F", "json"],
@@ -89,25 +92,34 @@ def upload(source):
                 if type(done) is int and 0 <= done <= count and result.get("failed") == count - done:
                     if done < count:
                         return dict(status="partial" if done else "failed", uploaded=done, failed=count - done,
-                                    error="有文件未导入，请先核对 PikPak 中的成品。")
+                                    error=text("有文件未导入，请先核对 PikPak 中的成品。",
+                                               "Some files did not upload. Check PikPak before trying again."))
                     if proc.returncode == 0:
                         return dict(status="ok", uploaded=done)
             elif (target.is_file() and proc.returncode == 0 and result.get("file_id")
                   and str(result.get("phase")).lower() in {"complete", "phase_type_complete"}):
                 return dict(status="ok", uploaded=1)
-    return dict(status="failed", error="未确认导入完成，请先核对云端和 pikpak auth status，未登录时运行 pikpak auth login。")
+    return dict(status="failed", error=text(
+        "未确认导入完成，请先核对云端和 pikpak auth status，未登录时运行 pikpak auth login。",
+        "Could not confirm the upload. Check PikPak and run pikpak auth status. "
+        "If you are signed out, run pikpak auth login."))
 
 
 def main(args):
     if len(args) != 2 or args[0] != "--confirm":
-        result = dict(status="failed", error="请在确认导入后指定 --confirm 和本次下载成品的绝对路径。")
+        result = dict(status="failed", error=text(
+            "请在确认导入后指定 --confirm 和本次下载成品的绝对路径。",
+            "After confirming the import, pass --confirm followed by the absolute path to the download."))
     else:
         try:
             result = upload(Path(args[1]))
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-            result = dict(status="failed", error="无法准备导入，请检查本地成品、下载报告和 PikPak CLI。")
+            result = dict(status="failed", error=text(
+                "无法准备导入，请检查本地成品、下载报告和 PikPak CLI。",
+                "Could not prepare the import. Check the local files, download report, and PikPak CLI."))
         except KeyboardInterrupt:
-            result = dict(status="failed", error="导入中断，请先核对 PikPak 中的文件。")
+            result = dict(status="failed", error=text("导入中断，请先核对 PikPak 中的文件。",
+                                                      "Import interrupted. Check the files in PikPak before retrying."))
     print(json.dumps(result, ensure_ascii=sys.platform == "win32" and not sys.stdout.isatty()))
     return {"ok": 0, "partial": 2, "failed": 1}[result["status"]]
 

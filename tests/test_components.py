@@ -33,6 +33,7 @@ class ReleaseRequestTests(unittest.TestCase):
                 self.assertEqual(request.get_header("Accept-encoding"), "gzip")
                 self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 2)
 
+    @patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="zh")
     def test_truncated_gzip_does_not_write_cache(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(c, "build_opener") as opener:
             response = io.BytesIO(gzip.compress(b'{"info":{"version":"1.2"}}')[:-4])
@@ -96,6 +97,7 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(c.Components().local("ffmpeg")["availability"], "unavailable")
         self.assertEqual([call.kwargs["timeout"] for call in self.run_command.call_args_list], [60, 5])
 
+    @patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="zh")
     def test_local_only_reuse_unknown_version_and_missing(self):
         path = self.binary("yt-dlp", "2026.10.1")
         self.binary("gallery-dl", "nightly")
@@ -114,6 +116,23 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual([r["availability"] for r in rows], ["available", "available", "unavailable", "missing"])
         self.assertTrue(all(r["status"] == "unknown" for r in rows))
         self.fetch.assert_not_called()
+
+    def test_language_switch_preserves_paths_and_version_cache(self):
+        path = self.binary("gallery-dl", "1.0")
+        self.fetch.side_effect = [{"info": {"version": "1.1"}}]
+        with patch.object(c, "_origin", return_value=("pypi", "gallery-dl", "1.0")):
+            for lang, purpose, update, missing in [
+                ("zh", "图集下载", "可通过原渠道 pypi 更新 gallery-dl", "未安装"),
+                ("en", "downloading galleries", "Update gallery-dl via pypi", "missing from PATH"),
+            ]:
+                with self.subTest(lang=lang), patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG=lang):
+                    checks = c.Components(self.checks.cache)
+                    row = checks.doctor()[1]
+                    self.assertEqual((row["purpose"], row["reason"]), (purpose, update))
+                    self.assertEqual((row["path"], row["status"], row["latest"]), (str(path), "outdated", "1.1"))
+                    with self.assertRaisesRegex(RuntimeError, missing):
+                        checks.require("ffprobe")
+        self.fetch.assert_called_once()
 
     def test_py_package_versions_and_compatibility(self):
         self.binary("gallery-dl", "1.9.0")
@@ -189,6 +208,7 @@ class ComponentTests(unittest.TestCase):
                 self.assertEqual(c.Components(self.checks.cache).doctor()[2]["status"], "current")
             self.assertEqual(self.fetch.call_count, 5)
 
+    @patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="zh")
     def test_timeout_and_rate_limit_do_not_block_or_cache(self):
         self.binary("gallery-dl", "1.0")
         release = threading.Event()

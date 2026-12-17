@@ -57,12 +57,25 @@ sys.exit(int(os.environ['CODE']))
             status="partial", items=items, saved=len(set(paths)))), encoding="utf-8")
         return folder
 
-    def test_confirmation_and_optional_dependency(self):
+    def test_confirmation_required_before_cli_lookup(self):
         self.assertEqual(self.invoke(self.file)[0], 1)
         self.locate.assert_not_called()
+
+    def test_language_switch_preserves_offer_and_install_links(self):
         self.locate.return_value = None
-        code, result = self.invoke("--confirm", self.file)
-        self.assertEqual((code, result["install_url"], result["signup_url"]), (1, pikpak.INSTALL, pikpak.SIGNUP))
+        for lang, message, error in [
+            ("zh", "直接导入 PikPak", "未找到 PikPak CLI"),
+            ("en", "directly into PikPak", "Install the PikPak CLI"),
+        ]:
+            with self.subTest(lang=lang), patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG=lang):
+                offer = pikpak.offer()
+                self.assertIn(message, offer["message"])
+                self.assertFalse(offer["cli_available"])
+                code, result = self.invoke("--confirm", self.file)
+                self.assertEqual((code, result["status"]), (1, "failed"))
+                self.assertIn(error, result["error"])
+                for row in (offer, result):
+                    self.assertEqual((row["install_url"], row["signup_url"]), (pikpak.INSTALL, pikpak.SIGNUP))
         self.assertFalse(self.calls.exists())
 
     def test_single_file_as_one_argument(self):
@@ -126,6 +139,7 @@ sys.exit(int(os.environ['CODE']))
             with self.subTest(source=source), self.assertRaises(ValueError):
                 pikpak.prepare(PureWindowsPath(source), self.root)
 
+    @patch.dict(os.environ, DOWNLOAD_ANYTHING_LANG="zh")
     def test_windows_piped_json(self):
         pipe = io.BytesIO()
         with patch.object(sys, "platform", "win32"), \

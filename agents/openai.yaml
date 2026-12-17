@@ -1,4 +1,4 @@
 interface:
-  display_name: "通用资源下载"
-  short_description: "下载视频、图集和文件，保存离线网页，按需将成品导入 PikPak"
-  default_prompt: "使用 $download-anything 下载这个链接中的资源，并给出保存路径。"
+  display_name: "download_anything"
+  short_description: "yt-dlp · gallery-dl · HTML · HLS/DASH · PikPak"
+  default_prompt: "$download-anything <URL>"

@@ -12,6 +12,7 @@ from urllib.parse import quote, urldefrag, urljoin, urlsplit
 from bs4 import BeautifulSoup, NavigableString
 from markdownify import markdownify
 
+from messages import language, text, translate
 from network import NotImage, redact as _clean
 
 _STYLE = """
@@ -111,6 +112,9 @@ def _config_media(config):
 def snapshot(html: str, url: str, folder: Path,
              fetch: Callable[[str, str, Path], Path | Callable[[], Path]]) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
+    lang = soup.html.get("lang", "") if soup.html else ""
+    if not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", lang):
+        lang = language()
     title = _clean(soup.title.get_text(strip=True)) if soup.title else ""
     base = (_absolute(url, soup.base.get("href", "")) if soup.base else "") or url
     for tag in soup.select("nav, aside, footer, form, noscript, template, [hidden], [role=navigation], "
@@ -139,15 +143,16 @@ def snapshot(html: str, url: str, folder: Path,
     for tag in content.select("head, script, style, iframe, object, embed, svg, math, textarea, "
                               "button, canvas, title, input, select, link, meta, base"):
         tag.decompose()
-    for text in content.find_all(string=True):
-        if type(text) is not NavigableString:
-            text.extract()
+    for node in content.find_all(string=True):
+        if type(node) is not NavigableString:
+            node.extract()
         else:
-            text.replace_with(_clean(str(text)))
-    has_text = any(text.strip() and not text.find_parent(["video", "audio", "a"])
-                   for text in content.find_all(string=True))
+            node.replace_with(_clean(str(node)))
+    has_text = any(node.strip() and not node.find_parent(["video", "audio", "a"])
+                   for node in content.find_all(string=True))
     if not (content.get_text(strip=True) or content.find(["img", "video", "audio"]) or embedded):
-        raise RuntimeError("页面没有可保存的正文或媒体，请确认页面可访问或使用已授权的渲染结果。")
+        raise RuntimeError(text("页面没有可保存的正文或媒体，请确认页面可访问或使用已授权的渲染结果。",
+                                "No text or media found. Check page access or use an authorized browser session."))
 
     results, saved, hashes = [], {}, {}
     deferred, nodes = [], []
@@ -197,15 +202,15 @@ def snapshot(html: str, url: str, folder: Path,
                     file = original
             item.update(status="ok", path=file.resolve().relative_to(folder.resolve()).as_posix(), error="")
         except RuntimeError as exc:
-            item["error"] = _clean(str(exc))[:160] or "资源下载失败"
+            item["error"] = translate(_clean(str(exc)))[:160] or text("资源下载失败", "Download failed.")
         except (OSError, HTTPException, ValueError):
-            item["error"] = "无法读取或保存资源"
+            item["error"] = text("无法读取或保存资源", "Could not read or save this file.")
 
     def collect(tag, src, kind, label):
         target = _absolute(base, src)
         item = saved.get(target)
         if item is None:
-            item = dict(kind=kind, status="failed", path="", error="资源地址无效")
+            item = dict(kind=kind, status="failed", path="", error=text("资源地址无效", "Invalid resource URL."))
             results.append(item)
             if target:
                 saved[target] = item
@@ -213,8 +218,8 @@ def snapshot(html: str, url: str, folder: Path,
         nodes.append((tag, item, kind, label))
 
     def replacement(item, kind, label):
-        if item["error"]:
-            return soup.new_string(f"〔{label}未保存：{item['error']}〕")
+        if error := item["error"]:
+            return soup.new_string(text(f"〔{label}未保存：{error}〕", f"({label} — not saved. {error})"))
         link = quote(item["path"])
         if kind == "image":
             return soup.new_tag("img", src=link, alt=label)
@@ -231,7 +236,7 @@ def snapshot(html: str, url: str, folder: Path,
         if tag.parent is None or tag.find_parent(["video", "audio"]):
             continue
         if tag.name == "img":
-            alt = _clean(tag.get("alt", "")) or "图片"
+            alt = _clean(tag.get("alt", "")) or text("图片", "Image")
             collect(tag, _image_source(tag), "image", alt)
         elif tag.name == "a":
             src = tag.get("href", "")
@@ -240,27 +245,29 @@ def snapshot(html: str, url: str, folder: Path,
                     or (kind == "attachment" and _is_citation(tag))):
                 tag.unwrap()
             else:
-                collect(tag, src, kind, tag.get_text(strip=True) or "打开文件")
+                collect(tag, src, kind, tag.get_text(strip=True) or text("打开文件", "Open file"))
         else:
             source = next((item for item in [tag, *tag.find_all("source")]
                            if item.get("data-src") or item.get("src")), None)
             if source:
                 src = source.get("data-src") or source["src"]
                 kind = _kind(src, source.get("type", ""), tag.name)
-                collect(tag, src, kind, "打开音频" if tag.name == "audio" else "打开视频")
+                label = text("打开音频", "Open audio") if tag.name == "audio" else text("打开视频", "Open video")
+                collect(tag, src, kind, label)
             else:
                 tag.decompose()
 
     for src in dict.fromkeys(embedded):
         if _absolute(base, src) not in saved:
-            collect(None, src, _kind(src), "打开媒体")
+            collect(None, src, _kind(src), text("打开媒体", "Open media"))
 
     # A verification prompt may block. Finish all public requests before
     # resuming those items, then render each reference in its original place.
     for target, item, resume in deferred:
         resolve(target, item, resume)
     if results and not has_text and all(item["status"] == "failed" for item in results):
-        raise RuntimeError("页面没有可保存的正文，资源全部失败：" + results[0]["error"])
+        raise RuntimeError(text("页面没有可保存的正文，资源全部失败：",
+                                "The page had no text and all downloads failed. ") + results[0]["error"])
     for tag, item, kind, label in nodes:
         node = replacement(item, kind, label)
         if tag is None:
@@ -282,10 +289,10 @@ def snapshot(html: str, url: str, folder: Path,
         content.insert(0, heading)
     body = content.decode_contents()
     page = f"""<!doctype html>
-<html lang="zh"><head><meta charset="utf-8">
+<html lang="{lang}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(title or "离线快照")}</title><style>{_STYLE}</style></head>
+<title>{escape(title or text("离线快照", "Offline snapshot"))}</title><style>{_STYLE}</style></head>
 <body><main>{body}</main></body></html>"""
     # Markdown players are links. Avoid wrapping a fallback link in a second link.
     for player in content.select("video, audio"):

@@ -11,6 +11,7 @@ from http.cookiejar import Cookie, CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from urllib.parse import urldefrag
 
+from messages import text
 from network import MAX_PAGE, file_type, is_challenge, origin, unique, validate
 
 
@@ -300,7 +301,9 @@ class BrowserSession:
                     self._prompted = True
                     self._open(url, visible=True)
                     self._page.bring_to_front()
-                    print("请在原站浏览器中完成登录或验证，完成后自动继续。", file=sys.stderr)
+                    print(text("请在原站浏览器中完成登录或验证，完成后自动继续。",
+                               "Finish signing in or verifying on the site. The download will resume automatically."),
+                          file=sys.stderr)
                 self._page.wait_for_timeout(500)
         except _Stopped:
             raise

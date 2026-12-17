@@ -16,6 +16,8 @@ from urllib.request import (HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandl
                             Request, build_opener)
 from urllib.response import addinfourl
 
+from messages import text as message
+
 CHUNK = 128 * 1024
 MAX_PAGE = 12 * 1024 * 1024
 FAKE_IP = ipaddress.ip_network("198.18.0.0/15")
@@ -96,9 +98,9 @@ def safe_url(url):
 
 def redact(text):
     # Preserve prose and code, but never copy signed URLs or echoed secrets.
-    text = re.sub(r'(?i)(?:https?:)?//[^\s<>"\']+\?[^\s<>"\']*', '[链接已脱敏]', text)
+    text = re.sub(r'(?i)(?:https?:)?//[^\s<>"\']+\?[^\s<>"\']*', message('[链接已脱敏]', '[URL redacted]'), text)
     return re.sub(r'(?i)\b(?:cookie|authorization|token|access_token|signature|sig|api_key)'
-                  r'\s*[:=]\s*[^\n]+', '[已脱敏]', text)
+                  r'\s*[:=]\s*[^\n]+', message('[已脱敏]', '[redacted]'), text)
 
 
 class Redirect(HTTPRedirectHandler):
@@ -292,7 +294,7 @@ def save(response, head, directory, kind="file", *, retry=None):
         raise RuntimeError("文件头与媒体类型不符，未保存")
     if kind in {"image", "video", "audio"} and not (
             (mimetypes.guess_type("file" + ext)[0] or "").startswith(kind + "/")):
-        raise RuntimeError(f"文件类型不匹配，期望 {kind}")
+        raise RuntimeError(message(f"文件类型不匹配，期望 {kind}", f"Unexpected file type. Expected {kind}."))
     suggested = response.headers.get_filename() or urlsplit(response.url).path.split("/")[-1]
     name = Path(filename(suggested, kind))
     if name.suffix.lower() in (".html", ".htm", ".php", ".aspx", ".js", ".sh", ".command"):
