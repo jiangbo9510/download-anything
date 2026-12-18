@@ -339,6 +339,7 @@ flowchart TD
 - I11 通过。112 项测试通过，覆盖本地重复准备、预检失败重试、拒绝远程调用和外部链接、直装目录保护。PowerShell 7.6.6 在 macOS 上模拟 Windows，未实测 Windows 原生环境。
 - I12 本地预检通过。使用 Vercel Skills CLI 1.11.0 将不带虚拟环境的发布文件安装至独立项目，用本机依赖缓存及独立 Chromium 渲染器副本准备环境。运行 `--doctor` 确认四个组件可用。从 GitHub 安装的项目副本也通过诊断，锁文件记录为 `be5687d`。skills.sh 详情页可访问，AgentSkill.sh 已返回导入成功。
 - I13 首次解压 AgentSkill.sh 的包发现缺少根目录的 `requirements.txt`。改用包内的文档目录提供依赖清单，模拟缺少 txt 的两种系统均通过。pip、uv 对标准入口的离线解析通过，全部 112 项测试通过。
+- I12、I13 公开版本复测通过。Vercel Skills CLI 在空项目安装的锁文件指向 `8b9e610`。[skills.sh](https://www.skills.sh/jiangbo9510/download-anything/download-anything) 已显示安装命令，验证时按作者搜索暂无匹配。[AgentSkill.sh](https://agentskill.sh/@jiangbo9510/download-anything) 更新后重新下载 ZIP，23 个文件与该提交逐字节一致，包含依赖清单。在 macOS 隔离环境中分别用缓存依赖准备两个副本，四个组件均可用。用市场 ZIP 中的脚本匿名下载本项目 v1.1.0 发布包，56,082 字节，SHA-256 与 GitHub 发布记录一致。SkillsMP 的公开作者查询暂无条目。
 
 ### 回复语言验证（2026-12-18）
 
