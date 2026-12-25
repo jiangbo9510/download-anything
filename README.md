@@ -105,7 +105,9 @@ The default destination is `~/Downloads/download-anything`. You can specify a di
 | Video, audio, or gallery post | `yt-dlp` or `gallery-dl` saves the current item. Mixed posts can use both tools. |
 | Direct file link | The original file. |
 | HLS or DASH manifest | A local media file downloaded by `yt-dlp`. |
-| Webpage unsupported by both downloaders | `index.html`, `article.md`, local images, and any downloadable media. Embedded HLS and DASH videos use `yt-dlp`. |
+| Webpage unsupported by both downloaders | An HTML snapshot named after the page, `article.md`, local images, and any downloadable media. Embedded HLS and DASH videos use `yt-dlp`. |
+
+Downloads keep the original video title, image filename, or page title when available. If a name is missing, the skill uses the URL or a generic name. It adjusts unsafe or overly long names and adds `-1`, `-2`, and so on to avoid overwriting files.
 
 Only a page that **both downloaders explicitly reject as unsupported** gets an offline snapshot. A download error or a login requirement does not trigger a snapshot.
 

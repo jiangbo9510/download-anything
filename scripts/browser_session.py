@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urldefrag
 
 from messages import text
-from network import MAX_PAGE, file_type, is_challenge, origin, unique, validate
+from network import MAX_PAGE, file_type, is_challenge, origin, resource_name, unique, url_name, validate
 
 
 def public_images(url, sources, directory):
@@ -94,7 +94,8 @@ def public_images(url, sources, directory):
                         ext = file_type(data, "")
                         if ext not in {".jpg", ".png", ".gif", ".webp", ".avif"} or len(data) > MAX_PAGE:
                             continue
-                        path = unique(directory / f"image-{sources.index(target)+1:03d}{ext}")
+                        name = resource_name(url_name(target), ext=ext, fallback=f"image-{sources.index(target)+1:03d}")
+                        path = unique(directory / name)
                         path.write_bytes(data)
                         files[target] = path
                     except Exception:
@@ -171,7 +172,7 @@ class BrowserSession:
             with suppress(Exception):
                 download.cancel()
 
-    def take_download(self, url) -> Path | None:
+    def take_download(self, url) -> tuple[Path, str] | None:
         """Consume the requested attachment once, before the browser context closes."""
         if self._download is None or urldefrag(url).url != self._target:
             return None
@@ -180,7 +181,7 @@ class BrowserSession:
         try:
             path = download.path()  # Waits for completion and raises on failure.
             if path.is_file() and not path.is_symlink() and path.stat().st_size:
-                return path
+                return path, download.suggested_filename
         except Exception:
             pass
         raise RuntimeError("浏览器下载未完成，请手动重试")

@@ -7,6 +7,7 @@ import re
 import socket
 import ssl
 from email.message import Message
+from email.utils import collapse_rfc2231_value
 from functools import lru_cache
 from http.client import HTTPException
 from pathlib import Path, PureWindowsPath
@@ -168,11 +169,13 @@ def request(url, *, referrer=None, cookies=None, headers=None):
         raise RuntimeError("请求失败，请检查网络和站点地址") from None
 
 
-def attachment(path, url):
+def attachment(path, url, suggested):
     """Use the same response checks for a completed browser download."""
     headers = Message()
     headers["Content-Length"] = str(path.stat().st_size)
-    headers["Content-Type"] = mimetypes.guess_type(urlsplit(url).path)[0] or "application/octet-stream"
+    headers["Content-Type"] = mimetypes.guess_type(suggested or urlsplit(url).path)[0] or "application/octet-stream"
+    if suggested:
+        headers.add_header("Content-Disposition", "attachment", filename=suggested)
     return addinfourl(path.open("rb"), headers, url, 200)
 
 
@@ -219,14 +222,62 @@ def read_html(response, head):
     return html
 
 
-def filename(text, fallback="download"):
-    name = re.sub(r"[\x00-\x1f\x7f/\\:*?\"<>|#%]", "_", unquote(text)).strip(" .")
-    if not name or len(name.encode()) > 170 or re.search(
-            r"(?i)(?:token|sig(?:nature)?|authorization|cookie|api[_-]?key|credential)=|[a-zA-Z0-9_-]{40,}", name):
+def url_name(url):
+    return unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1])
+
+
+def filename(text, fallback="download", *, encoded=True):
+    decoded = unquote(text)
+    if ("//" in decoded and "?" in decoded) or re.search(
+            r"(?i)(?:token|sig(?:nature)?|authorization|cookie|api[_-]?key|credential)\s*[:=]", decoded):
         return fallback
+    # Keep long, human-readable slugs while rejecting opaque keys in paths.
+    for part in re.findall(r"[a-zA-Z0-9_-]{40,}", decoded):
+        if not re.fullmatch(r"(?:[A-Z]?[a-z]+[-_]){3,}(?:[A-Z]?[a-z]+|\d{1,4})", part):
+            return fallback
+    name = re.sub(r'[\x00-\x1f\x7f\u202a-\u202e/\\:*?"<>|]', "_", decoded if encoded else text).strip(" .")
+    if not name:
+        return fallback
+    if len(name.encode()) > 170:
+        suffix = Path(name).suffix
+        if len(suffix.encode()) > 16:
+            suffix = ""
+        name = name.encode()[:170 - len(suffix.encode())].decode("utf-8", "ignore").rstrip(" .") + suffix
     # Keep saved files portable. Python 3.11 and 3.12 use the pathlib API.
     reserved = ntpath.isreserved(name) if hasattr(ntpath, "isreserved") else PureWindowsPath(name).is_reserved()
     return "_" + name if reserved else name
+
+
+def resource_name(*candidates, ext, fallback):
+    """Keep matching suffixes and dotted names, e.g. 'Beach.v2.JPEG'."""
+    for candidate in candidates:
+        if isinstance(candidate, str) and (name := filename(candidate, "", encoded=False)):
+            break
+    else:
+        name = fallback
+    suffix = Path(name).suffix.lower()
+    if ext == ".html":
+        name = re.sub(r"(?i)\.html?$", "", name)
+    elif suffix:
+        mime = mimetypes.guess_type("file" + suffix)[0]
+        if (suffix == ext.lower() or (mime and mime == mimetypes.guess_type("file" + ext)[0])
+                or (ext == ".mp4" and suffix in (".m4v", ".mov"))):
+            return name
+        if suffix in (".html", ".htm", ".php", ".aspx", ".js", ".sh", ".command", ".m3u8", ".mpd"):
+            name = Path(name).stem
+        elif ext == ".bin":
+            return name
+        elif mime and mime.startswith(("image/", "video/", "audio/")):
+            name = Path(name).stem
+    return filename(name + ext, fallback + ext, encoded=False)
+
+
+def _suggested_name(headers):
+    # Prefer a UTF-8 filename* when the server also supplies an ASCII fallback.
+    for key, value in headers.get_params(header="Content-Disposition", failobj=[]):
+        if key == "filename" and isinstance(value, tuple):
+            return collapse_rfc2231_value(value)
+    return headers.get_filename() or ""
 
 
 def file_type(data, mime):
@@ -284,7 +335,7 @@ def _resume(first, stream, reopen, mime, ext):
             raise HTTPException("invalid response")
 
 
-def save(response, head, directory, kind="file", *, retry=None):
+def save(response, head, directory, kind="file", *, retry=None, original_url=""):
     mime = response.headers.get_content_type()
     ext = file_type(head, mime)
     if kind == "image" and mime.endswith("/octet-stream") and ext == ".bin":
@@ -295,12 +346,10 @@ def save(response, head, directory, kind="file", *, retry=None):
     if kind in {"image", "video", "audio"} and not (
             (mimetypes.guess_type("file" + ext)[0] or "").startswith(kind + "/")):
         raise RuntimeError(message(f"文件类型不匹配，期望 {kind}", f"Unexpected file type. Expected {kind}."))
-    suggested = response.headers.get_filename() or urlsplit(response.url).path.split("/")[-1]
-    name = Path(filename(suggested, kind))
-    if name.suffix.lower() in (".html", ".htm", ".php", ".aspx", ".js", ".sh", ".command"):
-        name = Path(kind)
-    if not name.suffix or (ext != ".bin" and mimetypes.guess_type(str(name))[0] != mimetypes.guess_type("x" + ext)[0]):
-        name = name.with_suffix(ext)
+    suggested = _suggested_name(response.headers)
+    if "/" in suggested or "\\" in suggested:
+        suggested = ""  # A server-supplied path or URL is not a filename.
+    name = resource_name(suggested, url_name(response.url), url_name(original_url), ext=ext, fallback=kind)
     target = unique(directory / name)
     if getattr(response, "status", 200) == 206:
         raise RuntimeError("意外的分段响应，未保存残缺文件")

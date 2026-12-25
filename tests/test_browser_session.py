@@ -41,6 +41,7 @@ class BrowserTests(unittest.TestCase):
             image.evaluate.side_effect = [None, "data:image/jpeg;base64," + base64.b64encode(data).decode()]
             files = browser.public_images(URL, [source], Path(d))
             self.assertEqual(set(files), {source})
+            self.assertEqual(files[source].name, "photo.jpeg")
             self.assertEqual(files[source].read_bytes(), data)
             self.assertTrue(launch.call_args.kwargs["headless"])
             self.assertNotIn("channel", launch.call_args.kwargs)
@@ -159,7 +160,7 @@ class BrowserTests(unittest.TestCase):
               tempfile.TemporaryDirectory() as tmp, browser.BrowserSession(True) as s):
             path = Path(tmp) / "browser-file"
             path.write_bytes(b"file")
-            download = Mock(url=URL)
+            download = Mock(url=URL, suggested_filename="原始标题.mp4")
             download.path.return_value = path
             chrome = factory.return_value.start.return_value.chromium.launch.return_value
             chrome.new_context.return_value.new_page.return_value = self.page
@@ -172,7 +173,7 @@ class BrowserTests(unittest.TestCase):
             self.page.bring_to_front.assert_not_called()
             self.assertEqual(stderr.getvalue(), "")
             self.assertIsNone(s.take_download(URL + "/other"))
-            self.assertEqual(s.take_download(URL), path)
+            self.assertEqual(s.take_download(URL), (path, "原始标题.mp4"))
             self.assertIsNone(s.take_download(URL))
             download.path.assert_called_once()
         self.assertIsNone(s.take_download(URL))

@@ -10,6 +10,7 @@ from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -127,12 +128,63 @@ class DownloadTests(unittest.TestCase):
         self.tools.local.assert_not_called()
         self.snap.assert_not_called()
 
+    def test_original_media_names(self):
+        name = "猫咪 #1 100%20.MP4"
+        header = "attachment; filename=video.mp4; filename*=UTF-8''" + quote(name)
+        url = PAGE + "/photo.v2%20%2520.JPEG?signature=PRIVATE_MARK#fragment"
+        self.fetch.side_effect = [
+            response(VIDEO, "video/mp4", **{"Content-Disposition": header}),
+            response(b"\xff\xd8\xffJPEG", "image/jpeg", url),
+            response(IMAGE, "image/png", PAGE + "/cover.v2"),
+            response(IMAGE, "image/png", PAGE + "/" + "a" * 64 + ".png")]
+        self.assertEqual(Path(self.get()["path"]).name, name)
+        self.assertEqual(Path(self.get(url)["path"]).name, "photo.v2 %20.JPEG")
+        self.assertEqual(Path(self.get()["path"]).name, "cover.v2.png")
+        self.assertEqual(Path(self.get(PAGE + "/封面.png")["path"]).name, "封面.png")
+
+    def test_original_names_are_portable_and_keep_extensions(self):
+        name = net.resource_name("访谈🎬 " * 90 + ".mp4", ext=".mp4", fallback="video")
+        self.assertTrue(name.startswith("访谈🎬 "))
+        self.assertTrue(name.endswith(".mp4"))
+        self.assertLessEqual(len(name.encode()), 170)
+        self.assertNotIn("�", name)
+        slug = "my-special-visit-to-montreal-and-toronto-in-2026.mp4"
+        self.assertEqual(net.resource_name(slug, ext=".mp4", fallback="video"), slug)
+        self.assertEqual(net.resource_name('A:B/C*D?E|F', ext=".png", fallback="image"), "A_B_C_D_E_F.png")
+        self.assertEqual(net.resource_name("photo.JPG", ext=".png", fallback="image"), "photo.png")
+        self.assertEqual(net.resource_name("token%3DPRIVATE_MARK", ext=".png", fallback="image"), "image.png")
+
+    def test_snapshot_report_and_links_use_the_saved_media_names(self):
+        photo = "海边 #1 100%.png"
+        source = "/" + quote(photo)
+        clip = "访谈 第1集.mp4"
+        markup = (f'<title>游记 #1</title><article>正文<img src="/one{source}">'
+                  f'<img src="/two{source}"><video src="/{quote(clip)}"></video></article>')
+        self.fetch.side_effect = [
+            response(markup.encode()),
+            response(IMAGE, "image/png", PAGE + "/one" + source + "?sig=PRIVATE_MARK"),
+            response(IMAGE + b"2", "image/png", PAGE + "/two" + source),
+            response(VIDEO, "video/mp4", PAGE + "/" + quote(clip))]
+        folder = Path(self.get()["path"])
+        html = (folder / "游记 #1.html").read_text(encoding="utf-8")
+        md = (folder / "article.md").read_text(encoding="utf-8")
+        report = json.loads((folder / "download-report.json").read_text(encoding="utf-8"))
+        paths = [i["path"] for i in report["items"]]
+        self.assertEqual(paths, ["游记 #1.html", "article.md", "images/" + photo,
+                                 "images/海边 #1 100%-1.png", "videos/" + clip])
+        for path in paths[2:]:
+            self.assertTrue((folder / path).is_file())
+            self.assertIn(quote(path), html)
+            self.assertIn(quote(path), md)
+
     def test_unsafe_filename(self):
-        self.fetch.side_effect = [response(VIDEO, "video/mp4", **{
-            "Content-Disposition": 'attachment; filename="../../a/b\\\\bad.command"'})]
-        path = Path(self.get()["path"])
-        self.assertEqual(path.parent, self.out)
-        self.assertEqual(path.suffix, ".mp4")
+        for name in ("../../a/b\\bad.command", "https://cdn.example/photo.jpg?token=foo/PRIVATE_MARK"):
+            self.fetch.side_effect = [response(VIDEO, "video/mp4", **{
+                "Content-Disposition": f'attachment; filename="{name}"'})]
+            path = Path(self.get()["path"])
+            self.assertEqual(path.parent, self.out)
+            self.assertEqual(path.suffix, ".mp4")
+            self.assertTrue(path.name.startswith("story"))
 
     def test_windows_device_names(self):
         for name in ("CON", "aux.png", "PrN .txt", "NUL.tar.gz", "COM1", "LPT².jpg", "CONOUT$"):
@@ -166,8 +218,8 @@ class DownloadTests(unittest.TestCase):
         with patch.object(sys, "platform", "win32"):
             first = Path(self.get()["path"])
             second = Path(self.get()["path"])
-        self.assertIn("first", (first / "index.html").read_text(encoding="utf-8"))
-        self.assertIn("second", (second / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("first", (first / "story.html").read_text(encoding="utf-8"))
+        self.assertIn("second", (second / "story.html").read_text(encoding="utf-8"))
         self.assertCountEqual(self.out.iterdir(), [first, second])
 
     def test_resume_after_validation_or_restart_only_current_file(self):
@@ -552,7 +604,7 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(self.media.call_count, 2)
         self.snap.assert_called_once()
         path = Path(result["path"])
-        for name in ("index.html", "article.md", "download-report.json"):
+        for name in ("story.html", "article.md", "download-report.json"):
             body = (path / name).read_text(encoding="utf-8")
             self.assertNotIn("PRIVATE_MARK", body)
             self.assertIn("ffmpeg", body)
@@ -594,11 +646,12 @@ class DownloadTests(unittest.TestCase):
         session = Mock()
         attachment = self.out / "received"
         attachment.write_bytes(VIDEO)
-        session.take_download.return_value = attachment
+        session.take_download.return_value = attachment, "浏览器下载.mp4"
         self.fetch.side_effect = [response(b"<title>Just a moment...</title>")]
         url = PAGE + ".mp4"
         result = self.get(url, session)
         self.assertEqual(Path(result["path"]).read_bytes(), VIDEO)
+        self.assertEqual(Path(result["path"]).name, "浏览器下载.mp4")
         self.fetch.assert_called_once()
         session.recover.assert_called_once()
         session.take_download.assert_called_once_with(url)

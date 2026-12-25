@@ -105,7 +105,7 @@ def media_files(url, directory, engine, components, cookies, errors=None):
             with source.open("rb") as f:
                 if net.classify("", f.read(2048)) != "file":
                     raise RuntimeError("媒体实际为网页或清单")
-            name = net.filename(source.name, "media" + source.suffix)
+            name = net.filename(source.name, "media" + source.suffix, encoded=False)
             target = net.unique(directory / name)
             original = target
             if source.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif"}:
@@ -183,9 +183,10 @@ class Download:
 
     def response(self, url, jar, **kwargs):
         if self.session and url in self.retried:
-            path = self.session.take_download(url)
-            if path is not None:
-                return net.attachment(path, url)
+            attachment = self.session.take_download(url)
+            if attachment is not None:
+                path, suggested = attachment
+                return net.attachment(path, url, suggested)
         return net.request(url, cookies=jar, **kwargs)
 
     def save(self, response, head, directory, url, kind="file", referer=None):
@@ -194,7 +195,7 @@ class Download:
                 return resume(lambda headers: self.response(
                     url, jar, referrer=referer, headers=headers))
             return self.attempt(url, transfer)
-        return net.save(response, head, directory, kind, retry=retry)
+        return net.save(response, head, directory, kind, retry=retry, original_url=url)
 
     def asset(self, url, kind, directory, referer):
         def fetch(jar):
@@ -317,8 +318,6 @@ class Download:
                 rendered = self.session.render(final_url)
             items = snapshot(rendered or data, final_url, folder,
                              lambda src, typ, dest: self.asset(src, typ, dest, final_url))
-            items.insert(0, dict(kind="page", path="index.html", status="ok", error=""))
-            items.insert(1, dict(kind="text", path="article.md", status="ok", error=""))
             return self.report(items, folder, output)
 
     def finish_files(self, files, folder, output):

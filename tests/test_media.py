@@ -55,17 +55,17 @@ class MediaTests(unittest.TestCase):
         with patch("yt_dlp.extractor.gen_extractor_classes", side_effect=ImportError):
             self.assertEqual(media.detect(GALLERY), (None, True))
 
-    def gallery(self, mixed=False):
+    def gallery(self, mixed=False, items=None):
         ex = extractor.find(GALLERY)
-        urls = ["2.jpg", "2.jpg", "1.jpg"]
+        if items is None:
+            items = [(name, {"filename": "../../untrusted"}) for name in ("2.jpg", "2.jpg", "1.jpg")]
         if mixed:
-            urls.extend(["video.mp4", "video.mp4"])
+            items.extend([("video.mp4", {"extension": "mp4"})] * 2)
 
         def posts():
             yield Message.Directory, "", {}
-            for name in urls:
-                yield (Message.Url, "https://cdn.example/" + name,
-                       {"extension": name.split(".")[1], "filename": "../../untrusted"})
+            for name, metadata in items:
+                yield Message.Url, "https://cdn.example/" + name, {"extension": "jpg", **metadata}
             yield Message.Queue, "https://example.org/author", {}
 
         def save(url, pathfmt):
@@ -81,9 +81,54 @@ class MediaTests(unittest.TestCase):
         find, get = self.gallery()
         paths = media.download(GALLERY, self.folder, "gallery-dl", self.components)
         self.assertEqual(get.call_count, 2)
+        self.assertEqual([p.name for p in paths], ["2.jpg", "1.jpg"])
         self.assertEqual([p.read_bytes()[-5:] for p in paths], [b"2.jpg", b"1.jpg"])
         self.assertTrue(all(p.parent == self.folder for p in paths))
         find.assert_called_once_with(GALLERY)
+
+    def test_gallery_original_names_and_fallbacks(self):
+        self.gallery(items=[
+            ("2.jpg", {"filename": "海报 100%20 #1.v2"}),
+            ("1.png", {"filename": "海报 100%20 #1.v2.png", "extension": "png"}),
+            ("A%20B.JPEG?token=SECRET", {"filename": "A B"}),
+            ("%E5%9B%BE%20%2520.jpg?token=SECRET", {"filename": "token=SECRET"}),
+            ("?token=SECRET", {"title": "原图（全幅）"}),
+            ("x" * 50 + ".jpg", {}),
+            ("7.jpg", {"filename": "源%20文件.jpg?key=SECRET"}),
+        ])
+        paths = media.download(GALLERY, self.folder, "gallery-dl", self.components)
+        self.assertEqual([p.name for p in paths], [
+            "海报 100%20 #1.v2.jpg", "海报 100%20 #1.v2-1.jpg", "A B.JPEG",
+            "图 %20.jpg", "原图（全幅）.jpg", "item-0006.jpg", "源 文件.jpg",
+        ])
+        self.assertEqual([p.read_bytes()[-5:] for p in paths[:2]], [b"2.jpg", b"1.png"])
+
+    def test_video_titles_applied_after_probe(self):
+        title = "花絮 · 100%20 #1.v2"
+        existing = self.folder / (title + ".mp4")
+        existing.write_bytes(b"old")
+
+        def extract(ydl, url, download):
+            items = [(title, "1.mp4"), (title, "2.mp4"), ("token=SECRET", "3.mp4"),
+                     (None, "合集%2001.mp4"), (None, "videoplayback")]
+            for i, (value, name) in enumerate(items):
+                ydl.process_ie_result({
+                    "id": str(i), "extractor": "test", "title": value, "ext": "mp4",
+                    "url": f"https://cdn.example/{name}?token=SECRET",
+                }, download=download)
+
+        def local_response(req):
+            return Response(io.BytesIO(b"video"), req.url, {"Content-Length": "5"})
+
+        with patch.object(YoutubeDL, "extract_info", extract), \
+                patch.object(YoutubeDL, "urlopen", side_effect=local_response), patch.object(media, "_probe") as probe:
+            paths = media.download(YT, self.folder, "yt-dlp", self.components)
+        self.assertEqual([call.args[0].name for call in probe.call_args_list],
+                         [f"video-{i:03}.mp4" for i in range(1, 6)])
+        self.assertEqual([p.name for p in paths], [
+            title + "-1.mp4", title + "-2.mp4", "3.mp4", "合集 01.mp4", "video-005.mp4",
+        ])
+        self.assertEqual(existing.read_bytes(), b"old")
 
     def test_mixed_post_uses_both_once(self):
         _, get = self.gallery(True)
@@ -269,7 +314,7 @@ class MediaTests(unittest.TestCase):
     def manifest(self, ext, fmt):
         source = self.folder / (fmt + "-source")
         source.mkdir()
-        folder = self.folder / ("媒体 " + fmt)
+        folder = self.folder / ("媒体 100% %(id)s " + fmt)
         folder.mkdir()
         name = "movie." + ext
         subprocess.run([find_executable("ffmpeg"), "-loglevel", "error", "-f", "lavfi", "-i",
@@ -298,7 +343,7 @@ class MediaTests(unittest.TestCase):
         with patch.object(YoutubeDL, "urlopen", side_effect=local_response), \
                 patch.object(subprocess.Popen, "__init__", record):
             paths = media.download(url, folder, "yt-dlp", self.components)
-        self.assertEqual(len(paths), 1)
+        self.assertEqual(paths, [folder / "movie.mp4"])
         media._probe(paths[0], find_executable("ffprobe"), {"video", "audio"})
         self.assertTrue(any("-i" in command for command in commands))
         for cmd in commands:

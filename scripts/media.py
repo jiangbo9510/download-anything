@@ -3,6 +3,7 @@
 import copy
 import json
 import logging
+import mimetypes
 import os
 import re
 import subprocess
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from components import find_executable
-from network import file_type, origin, validate
+from network import file_type, origin, resource_name, unique, url_name, validate
 
 os.environ["YTDLP_NO_PLUGINS"] = "1"
 YOUTUBE_HOSTS = {"www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be"}
@@ -150,6 +151,19 @@ def browser_session(url, browser="chrome"):
         return url, None, "unavailable"
 
 
+def _rename(path, ext, *names):
+    name = resource_name(*names, ext=ext, fallback=path.stem)
+    return path if name == path.name else path.rename(unique(path.with_name(name)))
+
+
+def _video_name(url):
+    name = url_name(url)
+    mime = mimetypes.guess_type(name)[0] or ""
+    if name.lower().endswith((".m3u8", ".mpd")) or mime.startswith(("video/", "audio/")):
+        return name
+    return ""
+
+
 def _video(url, folder, components, cookies):
     components.require("yt-dlp")
     probe = components.require("ffprobe")
@@ -159,6 +173,8 @@ def _video(url, folder, components, cookies):
 
     paths = []
     expected = set()
+    source = _video_name(url)
+    names = (source,)
     missing = None
     silent = logging.Logger("media")
     silent.addHandler(logging.NullHandler())
@@ -184,10 +200,15 @@ def _video(url, folder, components, cookies):
                  (h.RH_KEY == "Requests" and not cookies)], preferences)
 
         def process_info(self, info):
-            nonlocal missing
+            nonlocal missing, names
             if info.get("is_live"):
                 raise RuntimeError("live stream")
             formats = info.get("requested_formats") or [info]
+            # yt-dlp sets fulltitle to None when it invents a placeholder title.
+            title = info.get("fulltitle", info.get("title"))
+            if source and info.get("extractor") == "generic":
+                title = source
+            names = (title, source, _video_name(info.get("url") or formats[0]["url"]))
             if len(formats) > 1:
                 try:
                     components.require("ffmpeg")
@@ -215,7 +236,7 @@ def _video(url, folder, components, cookies):
         path = Path(name).resolve()
         if path.parent != folder:
             raise RuntimeError("invalid output directory")
-        paths.append((path, expected.copy()))
+        paths.append((path, expected.copy(), names))
 
     opts = {
         "ignoreconfig": True, "cachedir": False, "logger": silent,
@@ -225,7 +246,7 @@ def _video(url, folder, components, cookies):
         "concurrent_fragment_downloads": 4, "skip_unavailable_fragments": False,
         "hls_prefer_native": True,
         "format": "bv*+ba/b/ba", "restrictfilenames": True,
-        "outtmpl": str(folder / "video-%(autonumber)03d.%(ext)s"),
+        "paths": {"home": str(folder)}, "outtmpl": "video-%(autonumber)03d.%(ext)s",
         "post_hooks": [finished],
     }
     if not re.search(r"/(?:status|p)/[^/]+/?$", urlsplit(url).path):
@@ -258,9 +279,9 @@ def _video(url, folder, components, cookies):
         raise _failure("yt-dlp", exc) from None
     if not paths:
         raise _failure("yt-dlp", "")
-    for path, streams in paths:
+    for path, streams, _ in paths:
         _probe(path, probe, streams)
-    return [path for path, _ in paths]
+    return [_rename(path, path.suffix, *names) for path, _, names in paths]
 
 
 def _gallery(url, folder, components, cookies, mixed, failures):
@@ -268,6 +289,7 @@ def _gallery(url, folder, components, cookies, mixed, failures):
     from gallery_dl import config, extractor, job
 
     seen = set()
+    downloads = {}
     video = False
     errors = []
 
@@ -296,7 +318,19 @@ def _gallery(url, folder, components, cookies, mixed, failures):
                 video = True
                 return
             metadata["seq"] = len(seen)
-            return super().handle_url(url, metadata)
+            super().handle_url(url, metadata)
+            path = folder / Path(self.pathfmt.filename).name
+            if path.is_symlink() or not path.is_file() or path.suffix == ".part":
+                return
+            name = metadata.get("filename")
+            source = url_name(url)
+            if isinstance(name, str):
+                if "?" in name or "://" in name:
+                    name = url_name(name)
+                if "/" in name or "\\" in name or name == Path(source).stem:
+                    # Use the URL for invalid paths or to recover the original extension and case.
+                    name = source
+            downloads[path] = (name, source, metadata.get("title"))
 
         def download(self, url):
             if urlsplit(url).scheme not in ("https", "http"):
@@ -335,18 +369,15 @@ def _gallery(url, folder, components, cookies, mixed, failures):
     except Exception as exc:
         raise _failure("gallery-dl", exc) from None
     paths = []
-    for path in sorted(folder.glob("item-*")):
-        if path.is_symlink() or not path.is_file() or path.suffix == ".part":
-            continue
+    for path, names in downloads.items():
         with path.open("rb") as f:
             ext = file_type(f.read(128), "")
-        if ext in (".jpg", ".png", ".gif", ".webp", ".avif"):
-            paths.append(path)
-        elif not mixed and ext in (".mp4", ".webm"):
+        if not mixed and ext in (".mp4", ".webm"):
             _probe(path, components.require("ffprobe"), {"video"})
-            paths.append(path)
-        else:
+        elif ext not in (".jpg", ".png", ".gif", ".webp", ".avif"):
             status = 1
+            continue
+        paths.append(_rename(path, ext, *names))
     if status or (not paths and not video):
         error = errors[-1] if errors else _failure("gallery-dl", "")
         if not paths:

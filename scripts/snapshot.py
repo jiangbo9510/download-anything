@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup, NavigableString
 from markdownify import markdownify
 
 from messages import language, text, translate
-from network import NotImage, redact as _clean
+from network import NotImage, redact as _clean, resource_name, unique, url_name
 
 _STYLE = """
 body{max-width:48rem;margin:3rem auto;padding:0 1.25rem;color:#24282d;
@@ -109,6 +109,16 @@ def _config_media(config):
     return _MEDIA_URL.findall(json.dumps(data, ensure_ascii=False))
 
 
+def _page_name(soup, content, url):
+    social = soup.select_one('meta[property="og:title"], meta[name="og:title"]')
+    heading = content.find("h1") or soup.find("h1")
+    slug = re.sub(r"(?i)\.(?:php|aspx?)$", "", url_name(url))
+    titles = (soup.title.get_text() if soup.title else "", social.get("content", "") if social else "",
+              heading.get_text() if heading else "")
+    return resource_name(*(re.sub(r"\s+", " ", t) for t in titles), slug, urlsplit(url).hostname,
+                         ext=".html", fallback="index")
+
+
 def snapshot(html: str, url: str, folder: Path,
              fetch: Callable[[str, str, Path], Path | Callable[[], Path]]) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
@@ -123,6 +133,7 @@ def snapshot(html: str, url: str, folder: Path,
     content = soup.find("article") or soup.find("main") or soup.select_one(
         '[role="main"], .post-content, .entry-content, .article-content, #article-content'
     ) or soup.body or soup
+    page_path = unique(folder / _page_name(soup, content, url))
     body = content.select_one(".post-content, .entry-content, .article-content, #article-content")
     if body and (body.get_text(strip=True) or body.select_one("img, video, audio, [data-config]")):
         heading = content.find("h1")
@@ -301,5 +312,6 @@ def snapshot(html: str, url: str, folder: Path,
         img["alt"] = re.sub(r"[][<>\\]", "", img.get("alt", ""))
     markdown = markdownify(content.decode_contents(), heading_style="ATX", escape_misc=True)
     (folder / "article.md").write_text(markdown, encoding="utf-8")
-    (folder / "index.html").write_text(page, encoding="utf-8")
-    return results
+    page_path.write_text(page, encoding="utf-8")
+    return [dict(kind="page", path=page_path.name, status="ok", error=""),
+            dict(kind="text", path="article.md", status="ok", error=""), *results]

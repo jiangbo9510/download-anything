@@ -23,7 +23,7 @@ class SnapshotTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "全部失败"):
             self.save('<article><img src="broken.png"></article>', interrupted)
-        self.assertFalse((self.root / "index.html").exists())
+        self.assertFalse(any(self.root.glob("*.html")))
         self.save('<article>text<img src="broken.png"><img src="working.png"></article>', interrupted)
         self.assertEqual([i["status"] for i in self.items], ["failed", "ok"])
         self.assertIn("text", self.md)
@@ -45,9 +45,11 @@ class SnapshotTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def save(self, html, fetch=None):
-        self.items = snapshot(html, "https://example.org/article/123", self.root, fetch or self.fetch)
-        self.html = (self.root / "index.html").read_text(encoding="utf-8")
+    def save(self, html, fetch=None, url="https://example.org/article/123"):
+        page, article, *self.items = snapshot(html, url, self.root, fetch or self.fetch)
+        self.assertEqual((page["kind"], article["path"]), ("page", "article.md"))
+        self.page_name = page["path"]
+        self.html = (self.root / self.page_name).read_text(encoding="utf-8")
         self.md = (self.root / "article.md").read_text(encoding="utf-8")
         self.soup = BeautifulSoup(self.html, "html.parser")
         for node in self.soup.select("[src], [href]"):
@@ -56,6 +58,21 @@ class SnapshotTests(unittest.TestCase):
             self.assertNotIn("\\", unquote(path))
             self.assertTrue((self.root / unquote(path)).is_file(), path)
             self.assertIn(path, self.md)
+
+    def test_page_name_uses_the_first_available_original_title(self):
+        social = '<meta property="og:title" content="Social &amp; News">'
+        heading = '<article><h1>第一章 <em>开篇</em></h1><div class="article-content">内容</div></article>'
+        for markup, expected in (
+                ('<title>新闻 #1 100%20.html</title>' + social + heading, "新闻 #1 100%20.html"),
+                ('<title>  </title>' + social + heading, "Social & News.html"),
+                (heading, "第一章 开篇.html"),
+                ('<title>token=SECRET</title><p>正文</p>', "我的 文章.html"),
+                ('<title>CON</title><p>正文</p>', "_CON.html")):
+            with self.subTest(expected=expected):
+                self.save(markup, url="https://example.org/我的%20文章.htm?token=SECRET#start")
+                self.assertEqual(self.page_name, expected)
+        self.save("<p>内容</p>", url="https://example.org/?signature=SECRET")
+        self.assertEqual(self.page_name, "example.org.html")
 
     def test_localize_generated_labels_and_errors_only(self):
         def fetch(url, kind, directory):
@@ -254,7 +271,7 @@ FROM example</code></pre>
     def test_no_content(self):
         with self.assertRaises(RuntimeError):
             self.save("<html><title>等待</title><body><script>load()</script></body></html>")
-        self.assertFalse((self.root / "index.html").exists())
+        self.assertFalse(any(self.root.glob("*.html")))
 
     def test_missing_or_empty_media_is_not_an_offline_link(self):
         def broken(url, kind, directory):
